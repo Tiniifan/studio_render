@@ -1,0 +1,4 @@
+# Tests (python -m pytest, see tests/README.md), on top of requirements.txt
+-r requirements.txt
+pytest>=7.0
+tomli>=1.1; python_version < "3.11"

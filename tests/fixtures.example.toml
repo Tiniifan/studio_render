@@ -1,0 +1,25 @@
+# Local fixture files of the tests. Copy this file to tests/fixtures.local.toml (gitignored) and set the paths, or
+# point the STUDIO_RENDER_FIXTURES environment variable to a toml file of the same form.
+# The files are Level-5 game data: never copy them into the repository. A key that is missing or points to a file
+# that does not exist skips the tests that need it.
+
+# Engine the archives are drawn with (installed from its zip by the tests when needed)
+engine = "IE4"
+
+[files]
+# An archive with a model and a skeleton (.xc)
+model = "C:/path/to/b000002.xc"
+# A model with its own animation (an effect .xc)
+effect = "C:/path/to/ega0001.xc"
+# A large effect archive (.xc)
+effect_large = "C:/path/to/whs0096_ef1.xc"
+# An animation archive (.xc with .mtn2)
+animation = "C:/path/to/whs0096_aa1.xc"
+# A camera archive (.xv)
+camera = "C:/path/to/whs0096_cam.xv"
+# A package of archives (.pck of a technique)
+package = "C:/path/to/whs0096.pck"
+# A second package, of another technique
+package_alt = "C:/path/to/whs0001.pck"
+# A studio_render project (.srp), e.g. the HissatsuScene template
+project = "C:/path/to/HissatsuScene.srp"
