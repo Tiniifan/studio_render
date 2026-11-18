@@ -2,7 +2,6 @@
 import io
 import os
 import sys
-import threading
 import time
 import traceback
 
@@ -21,9 +20,10 @@ import offscreen as offscreen_module
 import project as project_module
 import squirrel
 import text_dialog
+from controller import ControllerError, StudioController
 from overlays import OverlayRenderer
 from preferences import Preferences, SCREENSHOT_CLIPBOARD, SCREENSHOT_FILE
-from project import Project, ProjectError, ProjectVersionError
+from project import ProjectError
 from renderer import Renderer
 from scene import View
 from version import VERSION
@@ -2110,13 +2110,32 @@ class EngineBox(QtWidgets.QComboBox):
     pass
 
 
+class OwnerCalls(QtCore.QObject):
+    """The call_on_owner of the controller: a function sent from any thread runs on the Qt thread."""
+
+    invoke = QtCore.Signal(object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.invoke.connect(self._run, QtCore.Qt.QueuedConnection)
+
+    @staticmethod
+    def _run(function):
+        function()
+
+    def __call__(self, function):
+        self.invoke.emit(function)
+
+
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, args):
         super().__init__()
         self.setAcceptDrops(True)
         self.resize(1440, 860)
-        self.preferences = Preferences()
-        self.project = Project(getattr(args, "engine", None) or self.preferred_engine())
+        self._owner_calls = OwnerCalls(self)
+        self.controller = StudioController(getattr(args, "engine", None), Preferences(),
+                                           call_on_owner=self._owner_calls, wait_job=self._wait_job)
+        self.preferences = self.controller.preferences
         self.success = True
         self.frame = 0
         self.playing = False
@@ -2130,6 +2149,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._thumbnail_queue = []
         self._toast_timer = QtCore.QTimer(self, singleShot=True, interval=2200)
         self._last_folder = ""
+        self._camera_placed = False     # the free camera was placed on the cameras of the archives
 
         self.assets_panel = AssetPanel(self)
         self.player = PlayerPanel(self)
@@ -2173,6 +2193,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.timer.timeout.connect(self._tick)
         self.thumbnail_timer = QtCore.QTimer(self, singleShot=True, interval=0)
         self.thumbnail_timer.timeout.connect(self._render_next_thumbnail)
+
+        controller = self.controller
+        controller.project_changed.connect(self._project_changed)
+        controller.assets_changed.connect(self._assets_changed)
+        controller.engine_changed.connect(self._engine_changed)
+        controller.saving.connect(lambda path: self.flush_thumbnails())
+        controller.saved.connect(lambda path: self.update_title())
+        controller.toast.connect(lambda text: self.show_toast(text.replace("<b>", f"<b style='color:{ACCENT}'>")))
 
         self._apply_preferences()
         self._open_arguments(args)
@@ -2325,15 +2353,6 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # Preferred engine: chosen at the first start, the engine of a new project
 
-    def preferred_engine(self):
-        """The engine of the .ini; without one, IE4 (or the first installed engine when IE4 is not)."""
-        engine_id = self.preferences.engine
-        if engine_id and eleven.engine_state(engine_id) != "missing":
-            return engine_id
-        if eleven.engine_state("IE4") == "ready":
-            return "IE4"
-        return next((e for e, _ in eleven.game_engines() if eleven.engine_state(e) == "ready"), "IE4")
-
     def _engine_choices(self):
         """(id, label) of the engines that can be installed or are, in the order of the Engine list."""
         return [(engine_id, f"{engine_id} · {name}") for engine_id, name in eleven.game_engines()
@@ -2355,14 +2374,11 @@ class MainWindow(QtWidgets.QMainWindow):
         """Preferred engine: installed if it is not, kept in the .ini; an empty untitled project takes it at once."""
         if eleven.engine_state(engine_id) == "not installed" and not self._install(engine_id):
             return False
-        self.preferences.engine = engine_id
-        project = self.project
-        if project.path is None and not project.items and project.engine_id != engine_id:
-            project.set_engine(engine_id)
-            project.dirty = False
-            self._show_engine(engine_id)
-            self.reload_engine()
-        self.show_toast(f"<b style='color:{ACCENT}'>{engine_id}</b> is the default engine")
+        try:
+            self.controller.set_default_engine(engine_id)
+        except ControllerError as error:
+            QtWidgets.QMessageBox.warning(self, APP, error.message)
+            return False
         return True
 
     def _fill_default_engine_menu(self):
@@ -2378,26 +2394,31 @@ class MainWindow(QtWidgets.QMainWindow):
             action.setChecked(engine_id == preferred)
             group.addAction(action)
 
-    @staticmethod
-    def no_engine_installed():
-        return not any(eleven.engine_state(engine_id) == "ready" for engine_id, _ in eleven.game_engines()
-                       if engine_id not in eleven.COMPOSITE_ENGINES)
+    def no_engine_installed(self):
+        return self.controller.no_engine_installed()
 
     def _startup_questions(self):
         """First start (no engine installed yet): the default engine. Then the engines whose zip changed since they
         were installed: proposed at every start, nothing is remembered."""
         if self.no_engine_installed():
             self.choose_first_engine()
-        for engine_id in eleven.pending_updates():
+        for update in self.controller.engine_updates():
+            engine_id = update["id"]
             answer = QtWidgets.QMessageBox.question(
                 self, APP, f"A new version of {engine_id} is available. Update it now?",
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.Yes)
             if answer == QtWidgets.QMessageBox.Yes:
-                self._install(engine_id)
+                self._install(engine_id, update=True)
+            else:
+                self.controller.ignore_update(engine_id)
         engine_id = self.project.engine_id
         if eleven.engine_state(engine_id) == "not installed":
-            if self._ask_install(engine_id):
-                self.reload_engine()
+            # Installing the engine of the project draws its scene again
+            self._ask_install(engine_id)
+
+    @property
+    def project(self):
+        return self.controller.project
 
     @property
     def scene(self):
@@ -2613,17 +2634,20 @@ class MainWindow(QtWidgets.QMainWindow):
         if index >= 0:
             self.engine_box.setCurrentIndex(index)
 
-    def _install(self, engine_id):
+    def _install(self, engine_id, update=False):
+        """Installs (or updates) an engine behind a wait cursor; False, after telling why, when it failed."""
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            eleven.install_game(engine_id)
-            return True
-        except Exception as error:
-            traceback.print_exc()
-            QtWidgets.QMessageBox.warning(self, APP, f"{engine_id} could not be installed: {error}")
-            return False
-        finally:
+            if update:
+                self.controller.update_engine(engine_id)
+            else:
+                self.controller.install_engine(engine_id)
+        except ControllerError as error:
             QtWidgets.QApplication.restoreOverrideCursor()
+            QtWidgets.QMessageBox.warning(self, APP, error.message)
+            return False
+        QtWidgets.QApplication.restoreOverrideCursor()
+        return True
 
     def _ask_install(self, engine_id):
         answer = QtWidgets.QMessageBox.question(
@@ -2633,20 +2657,21 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _engine_chosen(self, index):
         engine_id = self.engine_box.itemData(index, QtCore.Qt.UserRole)
-        previous = self.project.engine_id
-        if engine_id == previous:
-            return
-        state = eleven.engine_state(engine_id)
-        if state == "missing" or (state == "not installed" and not self._ask_install(engine_id)):
-            self._show_engine(previous)
-            return
-        self.project.set_engine(engine_id)
-        self.reload_engine()
+        try:
+            self.controller.set_engine(engine_id)
+        except ControllerError as error:
+            if error.code != "ENGINE_NOT_INSTALLED" or not self._ask_install(engine_id):
+                self._show_engine(self.project.engine_id)
+                return
+            self.controller.set_engine(engine_id)
 
     def reload_engine(self):
+        self.controller.reload_engine()
+
+    def _engine_changed(self, engine_id):
         """Material bindings, programs and textures are made again, and the thumbnails of the models."""
+        self._show_engine(engine_id)
         self.gl.release_scene()
-        self.project.scene.set_engine_all(self.project.engine_id)
         for asset in self.project.walk():
             if (asset.kind == assets_module.MODEL and asset.model is not None) or asset.kind == assets_module.CUSTOM:
                 self.queue_thumbnail(asset)
@@ -2667,135 +2692,84 @@ class MainWindow(QtWidgets.QMainWindow):
             self._last_folder = os.path.dirname(paths[0])
             self.import_files(paths)
 
-    def read_archives(self, archives):
-        """Reads the archives that are not cached yet in the worker processes (model.preload) while the window keeps
-        running behind a progress dialog; adding them to the project afterwards is immediate."""
-        pending = [(name, data) for name, data in archives if not model_module.is_cached(data, name)]
-        if not pending:
+    def _wait_job(self, job):
+        """The wait_job of the controller: the reading of archives runs while the window keeps running behind a
+        progress dialog (the wait cursor is lifted meanwhile); other jobs behind the wait cursor only."""
+        if job.finished:
             return
-        state = {"done": 0, "total": len(pending), "finished": False}
-
-        def progress(done, total):
-            state["done"], state["total"] = done, total
-
-        def work():
-            try:
-                model_module.preload(pending, progress)
-            except Exception:
-                traceback.print_exc()
-            finally:
-                state["finished"] = True
-
-        thread = threading.Thread(target=work, name="read archives", daemon=True)
-        thread.start()
-        dialog = QtWidgets.QProgressDialog("Reading the archives…", None, 0, len(pending), self)
-        dialog.setWindowTitle(APP)
-        dialog.setWindowModality(QtCore.Qt.WindowModal)
-        dialog.setMinimumDuration(400)
-        dialog.setAutoClose(False)
-        dialog.setAutoReset(False)
         loop = QtCore.QEventLoop()
         timer = QtCore.QTimer(interval=50)
+        dialog = None
+        cursor = QtWidgets.QApplication.overrideCursor() is not None
+        if job.kind == "read":
+            if cursor:
+                QtWidgets.QApplication.restoreOverrideCursor()
+            dialog = QtWidgets.QProgressDialog("Reading the archives…", None, 0, max(job.total, 1), self)
+            dialog.setWindowTitle(APP)
+            dialog.setWindowModality(QtCore.Qt.WindowModal)
+            dialog.setMinimumDuration(400)
+            dialog.setAutoClose(False)
+            dialog.setAutoReset(False)
+        else:
+            QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
 
         def poll():
-            dialog.setMaximum(max(state["total"], 1))
-            dialog.setValue(state["done"])
-            dialog.setLabelText(f"Reading the archives… {state['done']} / {state['total']}")
-            if state["finished"]:
+            if dialog is not None:
+                dialog.setMaximum(max(job.total, 1))
+                dialog.setValue(job.done)
+                dialog.setLabelText(f"{job.label}… {job.done} / {job.total}")
+            if job.finished:
                 loop.quit()
 
         timer.timeout.connect(poll)
         timer.start()
-        loop.exec()
+        loop.exec(QtCore.QEventLoop.AllEvents if dialog is not None else QtCore.QEventLoop.ExcludeUserInputEvents)
         timer.stop()
-        thread.join()
-        dialog.close()
-        dialog.deleteLater()
+        if dialog is not None:
+            dialog.close()
+            dialog.deleteLater()
+            if cursor:
+                QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        else:
+            QtWidgets.QApplication.restoreOverrideCursor()
 
     def import_files(self, paths):
-        refused, failed, not_taken, replaced = [], [], [], []
-        archives = []
-        for path in paths:
-            if assets_module.is_script(path) or not self.project.import_rule(os.path.basename(path))[0]:
-                continue
-            try:
-                with open(path, "rb") as stream:
-                    archives += project_module.archives_to_read(os.path.basename(path), stream.read())
-            except Exception:
-                pass
-        self.read_archives(archives)
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            for path in paths:
-                name = os.path.basename(path)
-                lower = name.lower()
-                allowed, rule = self.project.import_rule(name)
-                if not allowed:
-                    not_taken.append(name)
-                    continue
-                if assets_module.is_script(name) and not self.preferences.squirrel:
-                    refused.append(name)
-                    continue
-                try:
-                    with open(path, "rb") as stream:
-                        data = stream.read()
-                except OSError as error:
-                    failed.append(f"{name}: {error}")
-                    continue
-                if not lower.endswith(assets_module.IMPORT_EXTENSIONS) and not assets_module.is_archive(data):
-                    failed.append(f"{name}: not a Level-5 archive, an image or a Squirrel script")
-                    continue
-                refusal = self.project.rule_refusal(rule, name, data)
-                if refusal:
-                    not_taken.append(f"{name}: {refusal}")
-                    continue
-                try:
-                    holder = self.project.holder(rule) if rule is not None else None
-                    if holder is not None:
-                        # A template holds one file per rule: the new one takes the place of the old one
-                        if holder in self._thumbnail_queue:
-                            self._thumbnail_queue.remove(holder)
-                        asset, _ = self.project.replace(holder, name, data,
-                                                        source_path=os.path.abspath(path) if assets_module.is_script(name) else None)
-                        replaced.append((holder.name, asset.name))
-                        if asset.kind == assets_module.SQUIRREL:
-                            self.project.check_script(asset)
-                        else:
-                            self._queue_models(asset)
-                    elif assets_module.is_script(name):
-                        asset = self.project.add(name, data, source_path=os.path.abspath(path))
-                        self.project.check_script(asset)
-                    else:
-                        asset = self.project.add(name, data)
-                        if asset.error:
-                            failed.append(asset.error)
-                        self._queue_models(asset)
-                        if asset.is_package:
-                            self.project.auto_bind()
-                except Exception as error:
-                    traceback.print_exc()
-                    failed.append(f"{name}: {error}")
+            result = self.controller.import_files(paths)
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-        if self.project.scene.cameras and not getattr(self, "_camera_placed", False):
-            self._camera_placed = True
-            self.reset_free_camera(update=False)
-        self.gl.release_scene()
-        self.scene_changed()
-        if replaced:
-            self.show_toast("<br>".join(f"<b style='color:{ACCENT}'>{old}</b> replaced by <b style='color:{ACCENT}'>{new}</b>"
-                                        for old, new in replaced))
+        not_taken = result["not_taken"]
         if not_taken:
-            template = self.project.template
             QtWidgets.QMessageBox.warning(
                 self, APP, ("This file cannot be imported in this project:" if len(not_taken) == 1 else
                             "These files cannot be imported in this project:") + "\n\n" + "\n".join(not_taken)
-                + f"\n\n{template.name} only takes {template.accepted()}.")
-        if refused:
+                + f"\n\n{result['template']} only takes {result['accepted']}.")
+        if result["refused"]:
             QtWidgets.QMessageBox.information(
-                self, APP, "Squirrel scripts are turned off (Options > Languages > Squirrel):\n" + "\n".join(refused))
-        if failed:
-            QtWidgets.QMessageBox.warning(self, APP, "\n".join(failed))
+                self, APP, "Squirrel scripts are turned off (Options > Languages > Squirrel):\n" + "\n".join(result["refused"]))
+        if result["failed"]:
+            QtWidgets.QMessageBox.warning(self, APP, "\n".join(result["failed"]))
+
+    def _assets_changed(self, change):
+        """The assets changed (here or through the controller): thumbnails, GPU resources, panels."""
+        for asset in change.removed:
+            if asset in self._thumbnail_queue:
+                self._thumbnail_queue.remove(asset)
+        for asset in change.thumbnails:
+            self.queue_thumbnail(asset)
+        if change.reason == "visible":
+            self.timeline.canvas.update()
+            self.gl.update()
+            return
+        if change.reason == "import" and self.project.scene.cameras and not self._camera_placed:
+            self._camera_placed = True
+            self.reset_free_camera(update=False)
+        if change.release:
+            self.gl.release_scene()
+        if change.select is not None:
+            self.assets_panel.selected = change.select
+        self.scene_changed()
 
     def _queue_models(self, asset):
         for each in [asset] + asset.children:
@@ -2842,15 +2816,12 @@ class MainWindow(QtWidgets.QMainWindow):
             asset.thumbnail = None
 
     def remove_asset(self, asset):
-        if not self.project.can_remove(asset):
+        try:
+            self.controller.remove_asset(asset.path)
+        except ControllerError as error:
+            if error.code != "LOCKED_ASSET":
+                raise
             self.show_toast(f"<b style='color:{ACCENT}'>{asset.name}</b> cannot be removed: {self.project.lock_text(asset)}")
-            return
-        if asset in self._thumbnail_queue:
-            self._thumbnail_queue.remove(asset)
-        self.project.remove(asset)
-        self.gl.release_scene()
-        self.scene_changed()
-        self.show_toast(f"<b style='color:{ACCENT}'>{asset.name}</b> removed from the assets")
 
     def replace_dialog(self, asset):
         """Replace…: another file takes the place of the asset; the links that still make sense are kept."""
@@ -2870,67 +2841,35 @@ class MainWindow(QtWidgets.QMainWindow):
             self.replace_asset(asset, path)
 
     def replace_asset(self, asset, path):
-        name = os.path.basename(path)
-        if assets_module.is_script(name) and not self.preferences.squirrel:
-            QtWidgets.QMessageBox.information(self, APP, "Squirrel scripts are turned off (Options > Languages > Squirrel).")
-            return None
-        try:
-            with open(path, "rb") as stream:
-                data = stream.read()
-        except OSError as error:
-            QtWidgets.QMessageBox.warning(self, APP, f"{name}: {error}")
-            return None
-        if not (assets_module.is_script(name) or assets_module.is_image_file(name) or assets_module.is_archive(data)):
-            QtWidgets.QMessageBox.warning(self, APP, f"{name} is not a Level-5 archive, an image or a Squirrel script.")
-            return None
-        error = self.project.check_replace(asset, name, data)
-        if error:
-            QtWidgets.QMessageBox.warning(self, APP, error)
-            return None
-        if asset in self._thumbnail_queue:
-            self._thumbnail_queue.remove(asset)
-        users = self.project.users_of(asset)
-        self.read_archives(project_module.archives_to_read(name, data))
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            new, lost = self.project.replace(asset, name, data, source_path=os.path.abspath(path))
-            if new.kind == assets_module.SQUIRREL:
-                self.project.check_script(new)
-            if new.error and new.kind == assets_module.IMAGE:
-                QtWidgets.QMessageBox.warning(self, APP, new.error)
-        except Exception as error:
-            traceback.print_exc()
+            result = self.controller.replace_asset(asset.path, source_path=path)
+        except ControllerError as error:
             QtWidgets.QApplication.restoreOverrideCursor()
-            QtWidgets.QMessageBox.warning(self, APP, f"{asset.name} could not be replaced: {error}")
+            if error.code == "SCRIPTS_DISABLED":
+                QtWidgets.QMessageBox.information(self, APP, error.message)
+            else:
+                QtWidgets.QMessageBox.warning(self, APP, error.message)
             return None
         QtWidgets.QApplication.restoreOverrideCursor()
-        self._queue_models(new)
-        for custom in users:
-            if custom in self.project.items:
-                self.queue_thumbnail(custom)
-        self.gl.release_scene()
-        self.assets_panel.selected = new
-        self.scene_changed()
-        self.show_toast(f"<b style='color:{ACCENT}'>{asset.name}</b> replaced by <b style='color:{ACCENT}'>{new.name}</b>")
-        if lost:
-            QtWidgets.QMessageBox.information(self, APP, "These links could not be kept:\n\n" + "\n".join(lost))
-        return new
+        if result["warning"]:
+            QtWidgets.QMessageBox.warning(self, APP, result["warning"])
+        if result["lost"]:
+            QtWidgets.QMessageBox.information(self, APP, "These links could not be kept:\n\n" + "\n".join(result["lost"]))
+        return self.project.find(result["asset"]["path"])
 
     def rename_asset(self, asset, name):
         try:
-            self.project.rename(asset, name)
-        except ProjectError as error:
-            QtWidgets.QMessageBox.warning(self, APP, str(error))
-        self.scene_changed()
+            self.controller.rename_asset(asset.path, name)
+        except ControllerError as error:
+            QtWidgets.QMessageBox.warning(self, APP, error.message)
+            self.scene_changed()
 
     def set_reference(self, asset):
-        self.project.set_reference(asset)
-        self.scene_changed()
+        self.controller.set_reference_script(asset.path)
 
     def toggle_visible(self, asset):
-        self.project.set_visible(asset, not asset.visible)
-        self.timeline.canvas.update()
-        self.gl.update()
+        self.controller.set_visible(asset.path, not asset.visible)
 
     def unbind(self, source):
         self.project.unbind(source)
@@ -3148,11 +3087,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def confirm_discard(self):
         """True when the changes can go: nothing to lose, saved, or the user does not want them."""
-        project = self.project
-        if not project.dirty or (project.path is None and not project.items):
+        if not self.controller.has_unsaved_changes():
             return True
         answer = QtWidgets.QMessageBox.question(
-            self, APP, f"Save the changes of {project.name}?",
+            self, APP, f"Save the changes of {self.project.name}?",
             QtWidgets.QMessageBox.Save | QtWidgets.QMessageBox.Discard | QtWidgets.QMessageBox.Cancel,
             QtWidgets.QMessageBox.Save)
         if answer == QtWidgets.QMessageBox.Save:
@@ -3163,14 +3101,13 @@ class MainWindow(QtWidgets.QMainWindow):
         """Empty project: no asset, nothing rendered."""
         if not self.confirm_discard():
             return
-        self._set_project(Project(self.project.engine_id))
+        self.controller.new_project(discard_changes=True)
 
-    def _set_project(self, project):
+    def _project_changed(self, project):
         if self.playing:
             self.toggle_play()
         self._thumbnail_queue.clear()
         self.gl.release_scene()
-        self.project = project
         self.selected_layer = None
         project.success = self.success
         self._show_engine(project.engine_id)
@@ -3180,6 +3117,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.reset_free_camera(update=False)
         self.set_game_camera(True)
         self.scene_changed()
+        for asset in project.walk():
+            if asset.kind == assets_module.MODEL and asset.model is not None and not asset.thumbnail:
+                self.queue_thumbnail(asset)
 
     def open_project_dialog(self):
         if not self.confirm_discard():
@@ -3195,37 +3135,26 @@ class MainWindow(QtWidgets.QMainWindow):
             self.open_project(path)
 
     def open_project(self, path):
-        # The engine first: a project is not read with an engine that is not installed (no default game)
+        """Opens a project once the user agreed to lose the changes of the current one (confirm_discard)."""
         try:
-            engine_id = Project.read_json(path).get("engine") or "IE4"
-        except ProjectError as error:
-            QtWidgets.QMessageBox.warning(self, APP, str(error))
+            try:
+                self._open_project(path)
+            except ControllerError as error:
+                # An engine that is not installed is installed first when the user wants it
+                if error.code != "ENGINE_NOT_INSTALLED" or not self._ask_install(error.details["engine"]):
+                    raise
+                self._open_project(path)
+        except ControllerError as error:
+            QtWidgets.QMessageBox.warning(self, APP, error.message)
             return False
-        state = eleven.engine_state(engine_id)
-        if state != "ready" and not (state == "not installed" and self._ask_install(engine_id)):
-            QtWidgets.QMessageBox.warning(
-                self, APP, f"{os.path.basename(path)} is not opened: its engine {engine_id} is not installed"
-                + (" and its zip is missing." if state == "missing" else "."))
-            return False
-        self.read_archives(project_module.project_archives(path))
+        return True
+
+    def _open_project(self, path):
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            project = Project.load(path)
-        except ProjectVersionError as error:
+            self.controller.open_project(path, discard_changes=True)
+        finally:
             QtWidgets.QApplication.restoreOverrideCursor()
-            QtWidgets.QMessageBox.warning(self, APP, str(error))
-            return False
-        except Exception as error:
-            traceback.print_exc()
-            QtWidgets.QApplication.restoreOverrideCursor()
-            QtWidgets.QMessageBox.warning(self, APP, f"{os.path.basename(path)} could not be opened: {error}")
-            return False
-        QtWidgets.QApplication.restoreOverrideCursor()
-        self._set_project(project)
-        for asset in project.walk():
-            if asset.kind == assets_module.MODEL and asset.model is not None and not asset.thumbnail:
-                self.queue_thumbnail(asset)
-        return True
 
     def write_project_as(self):
         return self.write_project(ask=True)
@@ -3245,18 +3174,14 @@ class MainWindow(QtWidgets.QMainWindow):
             if not path.lower().endswith(project_module.EXTENSION):
                 path += project_module.EXTENSION
             self._last_folder = os.path.dirname(path)
-        self.flush_thumbnails()
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            self.project.save(path)
-        except Exception as error:
-            traceback.print_exc()
+            self.controller.save_project(path)
+        except ControllerError as error:
             QtWidgets.QApplication.restoreOverrideCursor()
-            QtWidgets.QMessageBox.warning(self, APP, f"{os.path.basename(path)} could not be saved: {error}")
+            QtWidgets.QMessageBox.warning(self, APP, error.message)
             return False
         QtWidgets.QApplication.restoreOverrideCursor()
-        self.update_title()
-        self.show_toast(f"<b style='color:{ACCENT}'>{os.path.basename(path)}</b> saved")
         return True
 
     def closeEvent(self, event):
