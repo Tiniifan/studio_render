@@ -1,12 +1,10 @@
 """The window: assets, player (OpenGL view drawn by moderngl) and timeline, in Qt."""
-import io
 import os
 import sys
 import time
 import traceback
 
 import moderngl
-import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtSvg import QSvgRenderer
@@ -18,21 +16,16 @@ import images
 import model as model_module
 import offscreen as offscreen_module
 import project as project_module
-import squirrel
 import text_dialog
 from controller import ControllerError, StudioController
 from overlays import OverlayRenderer
+from player import FPS, FREE, GAME, SPEEDS, MonotonicClock, timecode, two
 from preferences import Preferences, SCREENSHOT_CLIPBOARD, SCREENSHOT_FILE
-from project import ProjectError
 from renderer import Renderer
-from scene import View
 from version import VERSION
 
 APP = "studio_render"
-FPS = 30
-SPEEDS = (0.25, 0.5, 1.0, 1.5, 2.0)
 SCREEN_RATIO = 5 / 3
-EXPORT_SIZE = (800, 480)
 ASSET_MIME = "application/x-studio-render-asset"
 ICON_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
 
@@ -132,16 +125,6 @@ def mono_font(pixel_size=11, weight=QtGui.QFont.Medium):
     return font
 
 
-def two(value):
-    return f"{int(value):02d}"
-
-
-def timecode(frame):
-    seconds, sub = divmod(int(frame), FPS)
-    minutes, seconds = divmod(seconds, 60)
-    return f"{two(minutes)}:{two(seconds)}:{two(sub)}"
-
-
 # Icons
 
 _svg_cache = {}
@@ -218,20 +201,15 @@ PREPARE_SLICE = 0.02
 
 
 class GLView(QOpenGLWidget):
-    """The 3D view: the game camera of the scene, or the free camera."""
-    gesture_started = QtCore.Signal()
+    """The 3D view: the game camera of the scene, or the free camera (the CameraState of the controller)."""
     drawn = QtCore.Signal()
 
     def __init__(self, window):
         super().__init__()
         self.window_ = window
-        self.view = View()
         self.renderer = None
         self.overlays = None
         self.ctx = None
-        self.game_camera = True
-        self.draw_outlines = True
-        self.fragment_lighting = True
         self._last = None
         self._prepare = []
         self._prepare_timer = QtCore.QTimer(self, singleShot=True, interval=0)
@@ -246,6 +224,26 @@ class GLView(QOpenGLWidget):
     @property
     def frame(self):
         return self.window_.frame
+
+    @property
+    def camera(self):
+        return self.window_.controller.camera
+
+    @property
+    def view(self):
+        return self.camera.view
+
+    @property
+    def game_camera(self):
+        return self.camera.mode == GAME
+
+    @property
+    def draw_outlines(self):
+        return self.window_.controller.outlines
+
+    @property
+    def fragment_lighting(self):
+        return self.window_.controller.lighting
 
     def initializeGL(self):
         self.ctx = moderngl.create_context()
@@ -349,10 +347,7 @@ class GLView(QOpenGLWidget):
     def _free(self):
         """The first gesture in game camera mode goes free, from where the game camera is."""
         if self.game_camera:
-            pose = self.scene.camera_at(self.frame)
-            if pose is not None:
-                self.view.set_pose(*pose)
-            self.gesture_started.emit()
+            self.camera.set_mode(FREE, keep_view=True)
             self.view.width, self.view.height = max(self.width(), 1), max(self.height(), 1)
             self.view.update_orbit()
 
@@ -367,10 +362,9 @@ class GLView(QOpenGLWidget):
         delta = event.position() - self._last
         self._last = event.position()
         if event.buttons() & QtCore.Qt.LeftButton:
-            self.view.orbit(delta.x(), delta.y())
+            self.camera.drag(delta.x(), delta.y())
         elif event.buttons() & QtCore.Qt.RightButton:
-            self.view.pan(delta.x(), delta.y())
-        self.update()
+            self.camera.drag(delta.x(), delta.y(), pan=True)
 
     def mouseReleaseEvent(self, event):
         self._last = None
@@ -380,8 +374,7 @@ class GLView(QOpenGLWidget):
 
     def wheelEvent(self, event):
         self._free()
-        self.view.zoom(event.angleDelta().y() / 120.0)
-        self.update()
+        self.camera.wheel(event.angleDelta().y() / 120.0)
 
 
 class LayerEditor(QtWidgets.QWidget):
@@ -479,8 +472,9 @@ class LayerEditor(QtWidgets.QWidget):
 
     def _drag_to(self, point, free):
         mode, layer, press, (x, y, width, height) = self._drag
+        controller = self.window_.controller
         if mode == "move":
-            layer.x, layer.y = x + point.x() - press.x(), y + point.y() - press.y()
+            controller.layer_update(layer.asset.path, x=x + point.x() - press.x(), y=y + point.y() - press.y())
         else:
             # The opposite corner stays where it is
             corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
@@ -490,10 +484,9 @@ class LayerEditor(QtWidgets.QWidget):
             if not free:
                 factor = max(new_width / width, new_height / height)
                 new_width, new_height = max(self.MINIMUM, width * factor), max(self.MINIMUM, height * factor)
-            layer.x = anchor_x - new_width if mode in (0, 3) else anchor_x
-            layer.y = anchor_y - new_height if mode in (0, 1) else anchor_y
-            layer.width, layer.height = new_width, new_height
-        self.window_.layers_changed(timeline=False)
+            controller.layer_update(layer.asset.path, x=anchor_x - new_width if mode in (0, 3) else anchor_x,
+                                    y=anchor_y - new_height if mode in (0, 1) else anchor_y,
+                                    width=new_width, height=new_height)
 
     def mouseReleaseEvent(self, event):
         if self._drag is not None:
@@ -629,6 +622,7 @@ class Transport(QtWidgets.QWidget):
         self.loop.setFocusPolicy(QtCore.Qt.NoFocus)
         self.loop.toggled.connect(self._loop_icon)
         self._loop_icon(True)
+        self.loop.toggled.connect(window.set_loop)
         right.addWidget(self.loop)
 
         self.speed = QtWidgets.QToolButton(objectName="speed")
@@ -639,12 +633,14 @@ class Transport(QtWidgets.QWidget):
         self.speed.setFocusPolicy(QtCore.Qt.NoFocus)
         menu = QtWidgets.QMenu(self.speed)
         group = QtGui.QActionGroup(menu)
+        self.speed_actions = {}
         for value in SPEEDS:
             action = menu.addAction(f"{value:g}×")
             action.setCheckable(True)
             action.setChecked(value == 1.0)
             action.setFont(mono_font(12, QtGui.QFont.Normal))
             group.addAction(action)
+            self.speed_actions[value] = action
             action.triggered.connect(lambda checked=False, v=value: window.set_speed(v))
         self.speed.setMenu(menu)
         self.speed.setText("1×")
@@ -1886,15 +1882,15 @@ class TimelineCanvas(QtWidgets.QWidget):
         if self._drag is not None:
             mode, layer, pressed, start, duration = self._drag
             delta = int(round(self.frame_float(position.x()) - pressed))
+            controller = self.window_.controller
             if mode == "move":
-                layer.start = max(0, start + delta)
+                controller.layer_update(layer.asset.path, start=max(0, start + delta))
             elif mode == "start":
                 # The end stays: the clip gets longer or shorter from its beginning
-                layer.start = max(0, min(start + duration - 1, start + delta))
-                layer.duration = start + duration - layer.start
+                new_start = max(0, min(start + duration - 1, start + delta))
+                controller.layer_update(layer.asset.path, start=new_start, duration=start + duration - new_start)
             else:
-                layer.duration = max(1, duration + delta)
-            self.window_.layers_changed(timeline=False)
+                controller.layer_update(layer.asset.path, duration=max(1, duration + delta))
             self.update()
             return
         if self._seeking:
@@ -2134,22 +2130,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.resize(1440, 860)
         self._owner_calls = OwnerCalls(self)
         self.controller = StudioController(getattr(args, "engine", None), Preferences(),
-                                           call_on_owner=self._owner_calls, wait_job=self._wait_job)
+                                           call_on_owner=self._owner_calls, wait_job=self._wait_job,
+                                           clock=MonotonicClock())
         self.preferences = self.controller.preferences
-        self.success = True
-        self.frame = 0
-        self.playing = False
-        self.speed = 1.0
-        self.splits = []
-        self.last_frame = 0
         self.selected_layer = None      # picture of the timeline selected in the player and the timeline
-        self._play_clock = QtCore.QElapsedTimer()
-        self._play_position = 0.0
-        self._offscreen = None
         self._thumbnail_queue = []
         self._toast_timer = QtCore.QTimer(self, singleShot=True, interval=2200)
         self._last_folder = ""
-        self._camera_placed = False     # the free camera was placed on the cameras of the archives
 
         self.assets_panel = AssetPanel(self)
         self.player = PlayerPanel(self)
@@ -2184,7 +2171,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.player.lighting.toggled.connect(self._set_lighting)
         self.player.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.player.setFocus()
-        self.gl.gesture_started.connect(lambda: self.set_game_camera(False, keep_view=True))
         self.gl.drawn.connect(self._view_drawn)
 
         self.timer = QtCore.QTimer(self)
@@ -2201,6 +2187,11 @@ class MainWindow(QtWidgets.QMainWindow):
         controller.saving.connect(lambda path: self.flush_thumbnails())
         controller.saved.connect(lambda path: self.update_title())
         controller.toast.connect(lambda text: self.show_toast(text.replace("<b>", f"<b style='color:{ACCENT}'>")))
+        controller.frame_changed.connect(lambda frame: self.update_frame())
+        controller.player_changed.connect(self._player_changed)
+        controller.camera_changed.connect(self._camera_changed)
+        controller.layers_changed.connect(self._layers_changed)
+        controller.success_changed.connect(self._success_changed)
 
         self._apply_preferences()
         self._open_arguments(args)
@@ -2338,9 +2329,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if others:
             self.import_files(others)
         try:
-            project_module.apply_command_line(self.project, getattr(args, "object", []), getattr(args, "animate", []))
-        except ProjectError as error:
-            message = str(error)
+            self.controller.apply_command_line(getattr(args, "object", []), getattr(args, "animate", []))
+        except ControllerError as error:
+            message = error.message
             QtCore.QTimer.singleShot(0, lambda: QtWidgets.QMessageBox.warning(self, APP, message))
         for custom in self.project.customs():
             self.queue_thumbnail(custom)
@@ -2424,10 +2415,35 @@ class MainWindow(QtWidgets.QMainWindow):
     def scene(self):
         return self.project.scene
 
+    # The player of the controller: frame, playback, splits
+
+    @property
+    def frame(self):
+        return self.controller.player.frame
+
+    @property
+    def playing(self):
+        return self.controller.player.playing
+
+    @property
+    def speed(self):
+        return self.controller.player.speed
+
+    @property
+    def splits(self):
+        return self.controller.player.splits
+
+    @property
+    def last_frame(self):
+        return self.controller.player.last_frame
+
+    @property
+    def success(self):
+        return self.controller.success
+
     def open_asset(self, asset):
         """Double click: the asset alone in its own window (a model), or the script editor."""
-        if self.playing:
-            self.toggle_play()
+        self.controller.player.pause()
         if not asset_windows.open_asset(self, asset):
             self.show_toast(f"<b style='color:{ACCENT}'>{asset.name}</b> has nothing to render on its own")
 
@@ -2450,9 +2466,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def scene_changed(self, assets=True):
         self.gl.queue_prepare()
-        self.splits = self.project.splits()
-        self.last_frame = max(self.project.scene.frame_count, self.project.layers_end(), 0)
-        self.frame = min(self.frame, self.last_frame)
+        self.controller.player.refresh()
         if self.selected_layer not in self.project.layers:
             self.selected_layer = None
         self.player.stage.editor.update()
@@ -2463,10 +2477,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_title()
 
     def split_index(self, frame):
-        for index, (_, a, b) in enumerate(self.splits):
-            if a <= frame <= b:
-                return index
-        return None
+        return self.controller.player.split_index(frame)
 
     def update_frame(self):
         frame = self.frame
@@ -2478,20 +2489,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if index is not None:
             name, a, b = self.splits[index]
             split = f"Split {name} · {frame - a}/{b - a}"
-        camera_text = None
-        scene = self.project.scene
-        index, _ = scene.camera_index_at(frame)
-        if index is not None:
-            played = scene.played_cameras()
-            track = played[index]
-            archive = os.path.splitext(track.archive)[0]
-            if played is not scene.cameras:
-                # The script of a template orders the cameras: its cuts are counted
-                camera_text = f"{archive} · cut {index + 1}/{len(played)}"
-            else:
-                same = [c for c in played if c.owner is track.owner]
-                camera_text = f"{archive} · {same.index(track) + 1}/{len(same)}"
-        self.player.stage.set_overlays(split, camera_text)
+        cut = self.controller.player.cut_at(frame)
+        self.player.stage.set_overlays(split, cut["label"] if cut is not None else None)
         if self.timeline.isVisible():
             self.timeline.update_frame()
         self.gl.update()
@@ -2500,111 +2499,91 @@ class MainWindow(QtWidgets.QMainWindow):
         pass
 
     def seek(self, frame):
-        self.frame = int(max(0, min(self.last_frame, frame)))
-        self._play_position = float(self.frame)
-        self._play_clock.restart()
-        self.update_frame()
+        self.controller.player.seek(frame)
 
     def go_start(self):
-        self.seek(0)
+        self.controller.player.go_start()
 
     def go_end(self):
-        self.seek(self.last_frame)
+        self.controller.player.go_end()
 
     def back_10(self):
-        self.seek(self.frame - 10 * FPS)
+        self.controller.player.step_seconds(-10)
 
     def forward_10(self):
-        self.seek(self.frame + 10 * FPS)
+        self.controller.player.step_seconds(10)
 
     def previous_frame(self):
-        self.seek(self.frame - 1)
+        self.controller.player.step(-1)
 
     def next_frame(self):
-        self.seek(self.frame + 1)
+        self.controller.player.step(1)
 
     def set_speed(self, speed):
-        self.speed = speed
-        self.player.transport.speed.setText(f"{speed:g}×")
-        self._play_position = float(self.frame)
-        self._play_clock.restart()
+        self.controller.player.set_speed(speed)
+
+    def set_loop(self, on):
+        self.controller.player.set_loop(on)
 
     def toggle_play(self):
-        self.playing = not self.playing
-        self.player.transport.set_playing(self.playing)
-        if self.playing:
-            if self.frame >= self.last_frame:
-                self.frame = 0
-            self._play_position = float(self.frame)
-            self._play_clock.start()
-            self.timer.start()
-        else:
-            self.timer.stop()
+        self.controller.player.toggle()
 
     def _tick(self):
-        elapsed = self._play_clock.restart() / 1000.0
-        self._play_position += elapsed * FPS * self.speed
-        if self._play_position > self.last_frame:
-            if self.player.transport.loop.isChecked() and self.last_frame > 0:
-                self._play_position %= self.last_frame + 1
-            else:
-                self._play_position = float(self.last_frame)
-                self.frame = self.last_frame
-                self.update_frame()
-                self.toggle_play()
-                return
-        frame = int(self._play_position)
-        if frame != self.frame:
-            self.frame = frame
-            self.update_frame()
+        self.controller.player.tick()
+
+    def _player_changed(self):
+        """Playing or not, speed, loop: the transport and the timer of the playback follow the player."""
+        player = self.controller.player
+        transport = self.player.transport
+        transport.set_playing(player.playing)
+        transport.speed.setText(f"{player.speed:g}×")
+        action = transport.speed_actions.get(player.speed)
+        if action is not None and not action.isChecked():
+            action.setChecked(True)
+        if transport.loop.isChecked() != player.loop:
+            transport.loop.setChecked(player.loop)
+        if player.playing and not self.timer.isActive():
+            self.timer.start()
+        elif not player.playing:
+            self.timer.stop()
 
     # Cameras
 
     def set_game_camera(self, on, keep_view=False):
-        self.gl.game_camera = on
-        self.player.set_game_camera(on)
-        self.gl.update()
+        self.controller.camera.set_mode(GAME if on else FREE, keep_view)
 
     def reset_game_camera(self):
         """Back to the cameras of the animation, whatever was done with the mouse."""
-        self.set_game_camera(True)
+        self.controller.camera.reset(GAME)
 
     def reset_free_camera(self, update=True):
         """First frame of the first camera imported, otherwise from above the origin."""
-        view = self.gl.view
-        scene = self.project.scene
-        if scene.cameras:
-            view.set_pose(*scene.cameras[0].at(0))
-        else:
-            view.look_down(100.0)
         if update:
-            self.set_game_camera(False)
+            self.controller.camera.reset(FREE)
+        else:
+            self.controller.camera.reset_free_view()
 
     def frame_all(self):
-        scene = self.project.scene
-        if scene.visible_entries():
-            low, high = scene.bounds(float(self.frame))
-            self.gl.view.frame_bounds(low, high)
-            self.gl.view.roll = 0.0
-            self.gl.view.fov = View().fov
-        self.set_game_camera(False)
+        self.controller.camera.frame_all()
+
+    def _camera_changed(self):
+        self.player.set_game_camera(self.controller.camera.mode == GAME)
+        self.gl.update()
 
     def _set_outlines(self, on):
-        self.gl.draw_outlines = on
-        self.gl.update()
+        self.controller.set_display(outlines=on)
 
     def set_success(self, success):
         """The preview plays the technique as a success or a failure (the _success of its script)."""
-        self.success = success
-        self.project.success = success
+        self.controller.set_success(success)
+
+    def _success_changed(self, success):
         (self.player.success_button if success else self.player.failure_button).setChecked(True)
-        self.scene.revision += 1
         self.scene_changed(assets=False)
         self.gl.update()
 
     def _set_lighting(self, on):
-        self.gl.fragment_lighting = on
-        self.gl.update()
+        self.controller.set_display(lighting=on)
 
     # View and options
 
@@ -2762,9 +2741,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self.timeline.canvas.update()
             self.gl.update()
             return
-        if change.reason == "import" and self.project.scene.cameras and not self._camera_placed:
-            self._camera_placed = True
-            self.reset_free_camera(update=False)
         if change.release:
             self.gl.release_scene()
         if change.select is not None:
@@ -2781,8 +2757,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._thumbnail_queue.append(asset)
         self.thumbnail_timer.start(0)
 
-    def _render_next_thumbnail(self):
-        if self.playing:
+    def _render_next_thumbnail(self, force=False):
+        if self.playing and not force:
             # A thumbnail takes the window for a moment: it waits for the playback to stop
             self.thumbnail_timer.start(500)
             return
@@ -2797,15 +2773,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.thumbnail_timer.start(0)
 
     def flush_thumbnails(self):
-        playing, self.playing = self.playing, False
         while self._thumbnail_queue:
-            self._render_next_thumbnail()
-        self.playing = playing
+            self._render_next_thumbnail(force=True)
 
     def offscreen(self):
-        if self._offscreen is None:
-            self._offscreen = offscreen_module.Offscreen()
-        return self._offscreen
+        return self.controller.offscreen()
 
     def _render_thumbnail(self, asset):
         try:
@@ -2872,25 +2844,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self.controller.set_visible(asset.path, not asset.visible)
 
     def unbind(self, source):
-        self.project.unbind(source)
-        self.scene_changed()
+        self.controller.animation_unbind(source.path)
 
     def set_swapped(self, swapped):
         """The swap switch of a template: its slots take the other archives of the .pck, linked at once."""
-        linked = self.project.set_swapped(swapped)
-        self.scene_changed()
-        self.update_title()
-        if linked:
-            self.show_toast(", ".join(f"<b style='color:{ACCENT}'>{target.name}</b> {source.stem if source else '(none)'}"
-                                      for target, source in linked))
+        self.controller.set_swapped(swapped)
 
     def set_animation(self, target, source):
-        if self.project.set_animation(target, source):
-            if source is not None:
-                self.show_toast(f"<b style='color:{ACCENT}'>{source.name}</b> animates <b style='color:{ACCENT}'>{target.name}</b>")
-            else:
-                self.show_toast(f"<b style='color:{ACCENT}'>{target.name}</b> has no animation")
-        self.scene_changed()
+        try:
+            self.controller.set_animation(target.path, source.path if source is not None else None)
+        except ControllerError as error:
+            self.show_toast(error.message)
 
     def group_selection(self):
         """Ctrl+G: the selected models become one custom object, named by the user."""
@@ -2907,62 +2871,48 @@ class MainWindow(QtWidgets.QMainWindow):
         if not ok or not name.strip():
             return
         try:
-            custom = project.create_custom(name, order)
-        except ProjectError as error:
-            QtWidgets.QMessageBox.warning(self, APP, str(error))
-            return
-        self.gl.release_scene()
-        self.queue_thumbnail(custom)
-        self.assets_panel.selected = custom
-        self.scene_changed()
-        self.show_toast(f"<b style='color:{ACCENT}'>{custom.name}</b> created: drop an animation on it")
+            self.controller.custom_create(name, [asset.path for asset in order])
+        except ControllerError as error:
+            QtWidgets.QMessageBox.warning(self, APP, error.message)
 
     def convert_script(self, asset, compile_):
-        if compile_:
+        """Compile to .nutb / Decompile to .nut: a new script asset, or in place of the one of that name."""
+        convert = self.controller.script_compile if compile_ else self.controller.script_decompile
+        try:
             try:
-                squirrel.compile(asset.data, asset.name)
-            except squirrel.SquirrelUnavailable:
-                pass
-            except squirrel.SquirrelError as error:
-                QtWidgets.QMessageBox.warning(self, APP, f"{asset.name} could not be compiled:\n\n{error}")
-                return
-        name = asset.stem + (".nutb" if compile_ else ".nut")
-        # The asset keeps the source text either way, a .nutb is compiled again when it is written
-        data = asset.data
-        existing = next((a for a in self.project.items if a.name.lower() == name.lower()), None)
-        allowed, rule = self.project.import_rule(name)
-        if rule is not None and existing is None:
-            # A template holds one script: the converted one takes its place
-            existing = self.project.holder(rule)
-        elif not allowed:
-            QtWidgets.QMessageBox.warning(self, APP, f"{name} cannot be imported in this project.")
-            return
-        if existing is asset:
-            added, _ = self.project.replace(existing, name, data)
-        elif existing is not None:
-            answer = QtWidgets.QMessageBox.question(self, APP, f"{name} already exists. Replace it?",
-                                                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No)
-            if answer != QtWidgets.QMessageBox.Yes:
-                return
-            added, _ = self.project.replace(existing, name, data)
-        else:
-            added = self.project.add(name, data)
-        self.project.check_script(added)
-        self.assets_panel.selected = added
-        self.scene_changed()
-        self.show_toast(f"<b style='color:{ACCENT}'>{name}</b> added to the assets")
+                convert(asset.path)
+            except ControllerError as error:
+                if error.code != "ASSET_EXISTS":
+                    raise
+                answer = QtWidgets.QMessageBox.question(self, APP, f"{error.details['name']} already exists. Replace it?",
+                                                        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No)
+                if answer != QtWidgets.QMessageBox.Yes:
+                    return
+                convert(asset.path, overwrite=True)
+        except ControllerError as error:
+            QtWidgets.QMessageBox.warning(self, APP, error.message)
 
     # Layers: pictures of the timeline drawn over the player
 
+    def _layers_changed(self, change):
+        """A layer changed through the controller: the selection, the timeline, the player and the cards follow."""
+        project = self.project
+        if change.reason == "add":
+            asset = project.find(change.path)
+            self.selected_layer = project.layer_of(asset) if asset is not None else None
+            if not self.timeline.isVisible():
+                self.timeline_action.setChecked(True)
+                self._toggle_timeline()
+        if self.selected_layer not in project.layers:
+            self.selected_layer = None
+        self.layers_changed(timeline=change.rebuild)
+        if change.assets:
+            self.assets_panel.refresh()
+
     def layers_changed(self, timeline=True):
         """A layer moved, changed size, duration or visibility: the frames, the player and the timeline follow."""
-        self.project.touch()
-        last = max(self.project.scene.frame_count, self.project.layers_end(), 0)
-        if last != self.last_frame:
-            self.last_frame = last
-            self.timeline.update_range()
-            transport = self.player.transport
-            transport.frame_label.setText(f"frame {self.frame} / {self.last_frame} · 30 fps")
+        self.timeline.update_range()
+        self.player.transport.frame_label.setText(f"frame {self.frame} / {self.last_frame} · 30 fps")
         if timeline:
             self.timeline.rebuild()
         else:
@@ -2979,42 +2929,21 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def add_layer(self, asset, start=None):
         """Puts a picture in the timeline at a frame (the current one by default); one already there moves to it."""
-        project = self.project
-        start = self.frame if start is None else start
-        layer = project.layer_of(asset)
-        if layer is None:
-            layer = project.add_layer(asset, start)
-            self.show_toast(f"<b style='color:{ACCENT}'>{asset.name}</b> added to the timeline")
-        else:
-            layer.start = max(0, int(start))
-        self.selected_layer = layer
-        if not self.timeline.isVisible():
-            self.timeline_action.setChecked(True)
-            self._toggle_timeline()
-        self.layers_changed()
-        self.assets_panel.refresh()
+        self.controller.layer_add(asset.path, start)
 
     def remove_layer(self, layer):
         if layer is None:
             return
-        self.project.remove_layer(layer)
-        if self.selected_layer is layer:
-            self.selected_layer = None
-        self.layers_changed()
-        self.assets_panel.refresh()
-        self.show_toast(f"<b style='color:{ACCENT}'>{layer.asset.name}</b> removed from the timeline")
+        self.controller.layer_remove(layer.asset.path)
 
     def toggle_layer_visible(self, layer):
-        layer.visible = not layer.visible
-        self.layers_changed(timeline=False)
+        self.controller.layer_update(layer.asset.path, visible=not layer.visible)
 
     def move_layer(self, layer, step):
-        self.project.move_layer(layer, step)
-        self.layers_changed()
+        self.controller.layer_order(layer.asset.path, step=step)
 
     def fit_layer(self, layer):
-        layer.fit()
-        self.layers_changed(timeline=False)
+        self.controller.layer_fit(layer.asset.path)
 
     def layer_menu(self, layer, position):
         """Right click on a picture in the timeline or in the player."""
@@ -3041,15 +2970,11 @@ class MainWindow(QtWidgets.QMainWindow):
         dialog = text_dialog.TextDialog(self, title="Add text")
         if dialog.exec() != QtWidgets.QDialog.Accepted:
             return
+        spec = dialog.spec()
         try:
-            asset = self.project.add_text(dialog.spec())
-        except Exception as error:
-            traceback.print_exc()
-            QtWidgets.QMessageBox.warning(self, APP, f"The text could not be made: {error}")
-            return
-        self.assets_panel.selected = asset
-        self.scene_changed()
-        self.show_toast(f"<b style='color:{ACCENT}'>{asset.name}</b> added: drag it into the timeline")
+            self.controller.text_add(spec["text"], spec["font"], spec["color"])
+        except ControllerError as error:
+            QtWidgets.QMessageBox.warning(self, APP, error.message)
 
     def edit_text(self, asset):
         """The window of a text asset: OK draws it again with its new text, font and color."""
@@ -3058,9 +2983,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return None
         spec = dialog.spec()
         if spec != asset.text:
-            self.project.set_text(asset, spec)
-            self.layers_changed()
-            self.assets_panel.refresh()
+            try:
+                self.controller.text_update(asset.path, spec["text"], spec["font"], spec["color"])
+            except ControllerError as error:
+                QtWidgets.QMessageBox.warning(self, APP, error.message)
         return asset
 
     # Drag and drop of files
@@ -3104,18 +3030,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.controller.new_project(discard_changes=True)
 
     def _project_changed(self, project):
-        if self.playing:
-            self.toggle_play()
+        """Another project (the controller stopped the player at frame 0 and put the game camera back)."""
         self._thumbnail_queue.clear()
         self.gl.release_scene()
         self.selected_layer = None
-        project.success = self.success
         self._show_engine(project.engine_id)
         self.assets_panel.selected = None
-        self.frame = 0
-        self._camera_placed = bool(project.scene.cameras)
-        self.reset_free_camera(update=False)
-        self.set_game_camera(True)
         self.scene_changed()
         for asset in project.walk():
             if asset.kind == assets_module.MODEL and asset.model is not None and not asset.thumbnail:
@@ -3210,7 +3130,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.show_toast(f"<b style='color:{ACCENT}'>{os.path.basename(path)}</b> saved")
 
     def export_mp4(self):
-        from video import Mp4Writer
         suggested = os.path.join(self._last_folder, f"{self.project.name}.mp4")
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Export .mp4", suggested, "MPEG-4 video (*.mp4)")
         if not path:
@@ -3218,56 +3137,26 @@ class MainWindow(QtWidgets.QMainWindow):
         if not path.lower().endswith(".mp4"):
             path += ".mp4"
         self._last_folder = os.path.dirname(path)
-        if self.playing:
-            self.toggle_play()
+        self.controller.player.pause()
 
-        width, height = EXPORT_SIZE
-        last = self.last_frame
-        progress = QtWidgets.QProgressDialog("Rendering the video…", "Cancel", 0, last + 1, self)
+        progress = QtWidgets.QProgressDialog("Rendering the video…", "Cancel", 0, self.last_frame + 1, self)
         progress.setWindowTitle(APP)
         progress.setWindowModality(QtCore.Qt.WindowModal)
         progress.setMinimumDuration(0)
-        offscreen = self.offscreen()
-        renderer = offscreen.renderer
-        renderer.draw_outlines, renderer.fragment_lighting = self.gl.draw_outlines, self.gl.fragment_lighting
-        free = View()
-        free.__dict__.update({k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in self.gl.view.__dict__.items()})
-        scene = self.project.scene
-        cancelled = False
-        writer = None
+
+        def step(job):
+            progress.setValue(job.done)
+            QtWidgets.QApplication.processEvents()
+            if progress.wasCanceled():
+                job.cancel()
+
         try:
-            writer = Mp4Writer(path, width, height, FPS)
-            for frame in range(last + 1):
-                if progress.wasCanceled():
-                    cancelled = True
-                    break
-                pose = scene.camera_at(frame) if self.gl.game_camera else None
-                free.width, free.height = width, height
-                if pose is not None:
-                    free.update_game(*pose)
-                else:
-                    free.update_orbit()
-                writer.append(offscreen.render(scene, free, frame, width, height,
-                                                    layers=self.project.layers_at(frame)))
-                progress.setValue(frame + 1)
-                QtWidgets.QApplication.processEvents()
-        except Exception as error:
-            traceback.print_exc()
-            cancelled = True
-            QtWidgets.QMessageBox.warning(self, APP, f"The video could not be written: {error}")
+            self.controller.export_mp4(path, wait=True, progress=step)
+        except ControllerError as error:
+            if error.code != "CANCELLED":
+                QtWidgets.QMessageBox.warning(self, APP, error.message)
         finally:
-            if writer is not None:
-                writer.close()
-            offscreen.release_scene()
             progress.close()
-        if cancelled:
-            if os.path.exists(path):
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
-            return
-        self.show_toast(f"<b style='color:{ACCENT}'>{os.path.basename(path)}</b> exported")
 
 
 def _palette():

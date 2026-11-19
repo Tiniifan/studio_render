@@ -673,6 +673,15 @@ class Project:
         self.touch()
         return custom
 
+    def set_members(self, custom, members):
+        """Other members for a custom object: it keeps its place, its name and its animation."""
+        members = [member for member in members if self.groupable(member)]
+        if not members:
+            raise ProjectError("A custom object needs models from the top level of the assets.")
+        custom.members = list(members)
+        self._build_custom(custom)
+        self.touch()
+
     def _build_custom(self, custom):
         """Entries of its own for each member: the same archive can be in several objects with other animations."""
         source = self.animation_of(custom)

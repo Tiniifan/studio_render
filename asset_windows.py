@@ -357,30 +357,26 @@ class ScriptEditor(QtWidgets.QDialog):
         if self.compiled:
             super().accept()
             return
-        source = self.editor.toPlainText().encode("utf-8")
+        from controller import ControllerError
         try:
-            self.window_.project.write_script(self.asset, source)
-        except squirrel.SquirrelUnavailable as error:
-            QtWidgets.QMessageBox.warning(self, "studio_render", f"{error}\nThe changes are kept in the project only.")
-            self.asset.data = source
-            self.window_.project.touch()
-        except squirrel.SquirrelError as error:
-            self._show_error(str(error))
-            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "studio_render",
-                                        f"{self.asset.name} does not compile:\n\n{error}", parent=self)
+            result = self.window_.controller.script_set_source(self.asset.path, self.editor.toPlainText())
+        except ControllerError as error:
+            if error.code != "SCRIPT_ERROR":
+                QtWidgets.QMessageBox.warning(self, "studio_render", error.message)
+                return
+            self._show_error(error.details["error"])
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "studio_render", error.message, parent=self)
             back = box.addButton("Back to the code", QtWidgets.QMessageBox.AcceptRole)
             box.addButton("Discard the changes", QtWidgets.QMessageBox.DestructiveRole)
             box.setDefaultButton(back)
             box.exec()
             if box.clickedButton() is back:
-                self._go_to_error(str(error))
+                self._go_to_error(error.details["error"])
                 return
             super().reject()
             return
-        except OSError as error:
-            QtWidgets.QMessageBox.warning(self, "studio_render", f"{self.asset.source_path} could not be written: {error}")
-            return
-        self.window_.scene_changed()
+        if result["warning"]:
+            QtWidgets.QMessageBox.warning(self, "studio_render", result["warning"])
         super().accept()
 
     def _go_to_error(self, message):

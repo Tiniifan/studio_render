@@ -1,11 +1,14 @@
-"""What the window does to a project, without the window: open, save, import, replace, rename, remove, engines.
+"""What the window does to a project, without the window: open, save, import, replace, rename, remove, engines, the
+player and its camera, the layers of the timeline, texts, custom objects, scripts, and renders without a window.
 
 StudioController holds the Project and changes it through methods with explicit parameters: where the window asks
 the user (save the changes? install the engine?), a parameter says it (discard_changes, install_engine...), and a
 refusal raises ControllerError with a stable code. The window, the MCP server and the console all call it.
 
 No Qt here. The window follows the controller through its signals (project_changed, assets_changed, engine_changed,
-saving, saved, toast) and does the GPU part itself: releasing the scene, thumbnails, redrawing.
+saving, saved, toast, frame_changed, player_changed, camera_changed, layers_changed, success_changed) and does the GPU
+part of its own view itself: releasing the scene, thumbnails, redrawing. The renders the controller makes
+(render_frame, export_mp4) use an OpenGL context of their own, without a window (offscreen.py).
 
 Threads: the controller is used from one thread, its owner (the Qt thread in the window). Long work (reading archives,
 installing an engine) runs as a Job in a worker thread; what must run on the owner thread afterwards (cache
@@ -13,17 +16,22 @@ invalidation, reloading the scene) is handed to call_on_owner. In the window tha
 a direct call.
 """
 import html
+import io
 import itertools
+import math
 import os
 import re
+import sys
 import threading
 import time
 import traceback
 
 import assets as assets_module
 import eleven
+import images
 import model as model_module
 import project as project_module
+import squirrel
 from preferences import Preferences
 from project import Project, ProjectError, ProjectVersionError
 
@@ -40,6 +48,17 @@ class ControllerError(Exception):
 
     def to_json(self):
         return dict({"code": self.code, "message": self.message}, **self.details)
+
+
+def number(value, name):
+    """A finite float, or INVALID_ARGUMENT naming the parameter."""
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        result = math.nan
+    if not math.isfinite(result):
+        raise ControllerError("INVALID_ARGUMENT", f"{name} is not a number.")
+    return result
 
 
 class Signal:
@@ -66,6 +85,11 @@ class Signal:
 RUNNING = "running"
 DONE = "done"
 FAILED = "failed"
+CANCELLED = "cancelled"
+
+
+class JobCancelled(Exception):
+    pass
 
 
 class Job:
@@ -87,6 +111,7 @@ class Job:
         self.exception = None
         self.started = time.time()
         self.ended = None
+        self.cancel_requested = False   # the work stops at its next check (job.check_cancel())
         self._event = threading.Event()
 
     @property
@@ -99,6 +124,16 @@ class Job:
             self.total = total
         if message is not None:
             self.message = message
+
+    def cancel(self):
+        """Asks the work to stop; a work that does not check keeps running."""
+        if not self.finished:
+            self.cancel_requested = True
+
+    def check_cancel(self):
+        """In the work: raises JobCancelled when the job was cancelled."""
+        if self.cancel_requested:
+            raise JobCancelled("cancelled")
 
     def wait(self, timeout=None):
         """Blocks until the job has finished (its owner part included); False when the timeout ran out first.
@@ -121,7 +156,7 @@ class Job:
                 "progress": {"done": self.done, "total": self.total}, "message": self.message}
         if self.status == DONE:
             data["result"] = self.result
-        if self.status == FAILED:
+        if self.status in (FAILED, CANCELLED):
             data["error"] = self.error
         return data
 
@@ -157,6 +192,9 @@ class Jobs:
     def _execute(job, work, finish, call_on_owner):
         try:
             result = work(job)
+        except JobCancelled as error:
+            job._end(CANCELLED, exception=error)
+            return
         except Exception as error:
             traceback.print_exc()
             job._end(FAILED, exception=error)
@@ -200,6 +238,28 @@ class AssetsChange:
         self.select = select
 
 
+class LayersChange:
+    """What layers_changed tells: why (reason: "add", "update", "remove", "order", "fit", "text"), the asset of the
+    layer (path), whether the tracks of the timeline are built again (rebuild: a layer added, removed or ordered) or
+    only drawn again, and whether the asset cards changed (assets: in the timeline or not, a text drawn again)."""
+
+    def __init__(self, reason, path=None, rebuild=True, assets=False):
+        self.reason = reason
+        self.path = path
+        self.rebuild = rebuild
+        self.assets = assets
+
+
+# Where a layer goes on the screen with layer_place: (horizontal, vertical) share of the room left
+ANCHORS = {
+    "top_left": (0.0, 0.0), "top": (0.5, 0.0), "top_right": (1.0, 0.0),
+    "left": (0.0, 0.5), "center": (0.5, 0.5), "right": (1.0, 0.5),
+    "bottom_left": (0.0, 1.0), "bottom": (0.5, 1.0), "bottom_right": (1.0, 1.0),
+}
+EXPORT_SIZE = (800, 480)
+COLOR = re.compile(r"#?[0-9a-fA-F]{6}")
+
+
 def bold(name):
     """A name highlighted in a toast; the toasts are HTML with <b> and <br> only (see plain)."""
     return f"<b>{html.escape(str(name))}</b>"
@@ -221,11 +281,16 @@ class StudioController:
     preferences: the settings of studio_render.ini (Preferences(), or one on another file for the tests).
     call_on_owner(fn): runs fn on the owner thread (default: at once, on the calling thread).
     wait_job(job): waits on the owner thread for a background job without finish, such as the reading of archives
-    (default: job.wait(); the window keeps drawing behind a progress dialog)."""
+    (default: job.wait(); the window keeps drawing behind a progress dialog).
+    clock: the clock of the playback (player.py): MonotonicClock in the window, a VirtualClock by default (headless).
 
-    def __init__(self, engine=None, preferences=None, call_on_owner=None, wait_job=None):
+    player (PlayerState) and camera (CameraState) hold the frame, the playback and the camera of the player."""
+
+    def __init__(self, engine=None, preferences=None, call_on_owner=None, wait_job=None, clock=None):
+        from player import CameraState, PlayerState
         self.preferences = preferences if preferences is not None else Preferences()
         self.call_on_owner = call_on_owner or (lambda fn: fn())
+        self._owner_loop = call_on_owner is not None     # call_on_owner reaches a thread that runs a loop
         self.wait_job = wait_job or (lambda job: job.wait())
         self.jobs = Jobs(self.call_on_owner)
 
@@ -235,17 +300,54 @@ class StudioController:
         self.saving = Signal()              # (path): before the project is written (the window renders its thumbnails)
         self.saved = Signal()               # (path)
         self.toast = Signal()               # (text): a short notice, HTML with <b> and <br> only
+        self.frame_changed = Signal()       # (frame): the frame shown
+        self.player_changed = Signal()      # (): playing or not, speed, loop
+        self.camera_changed = Signal()      # (): the camera mode or the free camera, outlines, lighting
+        self.layers_changed = Signal()      # (LayersChange)
+        self.success_changed = Signal()     # (success): the technique plays as a success or a failure
 
+        self.success = True                 # _success of the technique script in the preview (not saved)
+        self.outlines = True                # how the player draws: outlines, fragment lighting
+        self.lighting = True
+        self._offscreen = None
         self.project = Project(engine or self.preferred_engine())
+        self.project.success = self.success
+        self.player = PlayerState(self, clock)
+        self.camera = CameraState(self)
+        self.player.refresh()
+        self.camera.reset_free_view()
+        # Connected first: the player and the camera follow a change before the window hears of it
+        self.assets_changed.connect(self._follow_assets)
+        self.layers_changed.connect(lambda change: self.player.refresh())
+        self.engine_changed.connect(lambda engine_id: self._release_offscreen())
 
     # Queries
 
-    def find(self, path):
-        """The asset at path (package/archive, or a top level name), or ASSET_NOT_FOUND."""
-        asset = self.project.find(path) if path else None
-        if asset is None:
-            raise ControllerError("ASSET_NOT_FOUND", f"There is no asset {path} in the project.", path=path)
-        return asset
+    def find(self, path, strict=False):
+        """The asset at path (package/archive, or a top level name), or ASSET_NOT_FOUND.
+
+        Not strict, a name or a stem gives the first asset of that name; strict, the path of the asset (asset.path) or
+        a name or stem that only one asset has (AMBIGUOUS_ASSET otherwise)."""
+        if not strict:
+            asset = self.project.find(path) if path else None
+            if asset is None:
+                raise ControllerError("ASSET_NOT_FOUND", f"There is no asset {path} in the project.", path=path)
+            return asset
+        lowered = str(path or "").lower()
+        assets = list(self.project.walk())
+        exact = [asset for asset in assets if asset.path.lower() == lowered]
+        if len(exact) == 1:
+            return exact[0]
+        named = [asset for asset in assets if asset.name.lower() == lowered] or                 [asset for asset in assets if asset.stem.lower() == lowered]
+        if len(named) == 1:
+            return named[0]
+        if named:
+            raise ControllerError("AMBIGUOUS_ASSET", f"Several assets are named {path}: give the path of one.",
+                                  path=path, candidates=[asset.path for asset in named])
+        raise ControllerError("ASSET_NOT_FOUND", f"There is no asset {path} in the project.", path=path)
+
+    def _get(self, path):
+        return self.find(path, strict=True)
 
     def has_unsaved_changes(self):
         """Changes that would be lost: an untitled project without assets has none."""
@@ -345,7 +447,20 @@ class StudioController:
 
     def _set_project(self, project):
         self.project = project
+        project.success = self.success
+        self._release_offscreen()
+        self.player.reset()
+        self.camera.project_reset()
         self.project_changed.emit(project)
+
+    def _follow_assets(self, change):
+        """Before the window hears of a change of the assets: the frames, the first cameras imported, the GPU
+        resources of the renders without a window."""
+        self.player.refresh()
+        if change.reason == "import":
+            self.camera.imported()
+        if change.release:
+            self._release_offscreen()
 
     def new_project(self, engine=None, discard_changes=False):
         """An empty untitled project, with the engine of the current one by default."""
@@ -785,6 +900,641 @@ class StudioController:
             raise ControllerError("EXPORT_FAILED", f"{asset.name} could not be written to {dest}: {error}", path=dest)
         return {"path": os.path.abspath(dest), "size": len(data)}
 
+    def apply_command_line(self, objects=(), animations=()):
+        """The --object NAME=A,B,C and --animate TARGET=ANIMATION of the command line, on the assets imported."""
+        before = set(self.project.customs())
+        try:
+            project_module.apply_command_line(self.project, objects, animations)
+        except ProjectError as error:
+            raise ControllerError("INVALID_ARGUMENT", str(error))
+        finally:
+            if objects or animations:
+                customs = [custom for custom in self.project.customs() if custom not in before]
+                self.assets_changed.emit(AssetsChange("custom", customs, thumbnails=customs, release=True))
+        return self.project_info()
+
+    # Success or failure of the technique
+
+    def set_success(self, success):
+        """The preview plays the technique as a success or a failure (the _success of its script); not saved."""
+        self.success = bool(success)
+        self.project.success = self.success
+        self.project.scene.revision += 1
+        self.player.refresh()
+        self.success_changed.emit(self.success)
+        return {"success": self.success, "player": self.player.player_get()}
+
+    def set_display(self, outlines=None, lighting=None):
+        """How the player draws: the outlines of the models, the fragment lighting (None keeps it)."""
+        if outlines is not None:
+            self.outlines = bool(outlines)
+        if lighting is not None:
+            self.lighting = bool(lighting)
+        self.camera_changed.emit()
+        return {"outlines": self.outlines, "lighting": self.lighting}
+
+    # Layers: the pictures of the timeline, drawn over the player on the 3DS top screen (images.SCREEN, in pixels)
+
+    def _picture(self, path):
+        asset = self._get(path)
+        if not asset.is_picture:
+            raise ControllerError("NOT_A_PICTURE", f"{asset.name} is not an image or a text.", path=asset.path)
+        return asset
+
+    def _layer(self, path):
+        asset = self._picture(path)
+        layer = self.project.layer_of(asset)
+        if layer is None:
+            raise ControllerError("NOT_IN_TIMELINE", f"{asset.name} is not in the timeline.", path=asset.path)
+        return layer
+
+    def layer_json(self, layer):
+        asset = layer.asset
+        return {
+            "asset": asset.path,
+            "kind": asset.kind,
+            "index": self.project.layers.index(layer),
+            "start": layer.start,
+            "end": layer.end,
+            "duration": layer.duration,
+            "x": round(layer.x, 3),
+            "y": round(layer.y, 3),
+            "width": round(layer.width, 3),
+            "height": round(layer.height, 3),
+            "visible": layer.visible,
+            "image_size": [int(asset.image.shape[1]), int(asset.image.shape[0])] if asset.image is not None else None,
+        }
+
+    def _layer_changed(self, reason, layer, rebuild=True, assets=False):
+        self.project.touch()
+        self.layers_changed.emit(LayersChange(reason, layer.asset.path, rebuild, assets))
+        return self.layer_json(layer)
+
+    def timeline_get(self):
+        """The layers (the first one is drawn first, under the others), the splits, the cuts of the game camera."""
+        player = self.player
+        return {
+            "screen": list(images.SCREEN),
+            "fps": 30,
+            "last_frame": player.last_frame,
+            "frame_count": player.last_frame + 1,
+            "layers": [self.layer_json(layer) for layer in self.project.layers],
+            "splits": [{"name": name, "start": a, "end": b} for name, a, b in player.splits],
+            "cuts": self.camera.list_game_cameras()["cameras"],
+        }
+
+    def layer_add(self, asset_path, start=None, duration=None):
+        """Puts a picture in the timeline from start (the frame shown by default) for duration frames (90 by
+        default), at its native size, centred; a picture already there moves to start (and takes duration)."""
+        asset = self._picture(asset_path)
+        start = self.player.frame if start is None else int(number(start, "start"))
+        if duration is not None:
+            duration = int(number(duration, "duration"))
+            if duration < 1:
+                raise ControllerError("INVALID_ARGUMENT", "The duration is at least 1 frame.")
+        project = self.project
+        layer = project.layer_of(asset)
+        if layer is None:
+            layer = project.add_layer(asset, start, duration or project_module.DEFAULT_LAYER_DURATION)
+            self.toast.emit(f"{bold(asset.name)} added to the timeline")
+        else:
+            layer.start = max(0, start)
+            if duration is not None:
+                layer.duration = duration
+        return self._layer_changed("add", layer, assets=True)
+
+    def layer_update(self, asset_path, start=None, duration=None, x=None, y=None, width=None, height=None,
+                     visible=None):
+        """Moves, resizes or hides the layer of a picture: start and duration in frames, x, y (top left corner),
+        width and height in pixels of the 3DS top screen (400x240, origin at the top left)."""
+        layer = self._layer(asset_path)
+        values = {name: number(value, name) for name, value in
+                  (("start", start), ("duration", duration), ("x", x), ("y", y), ("width", width), ("height", height))
+                  if value is not None}
+        if values.get("start", 0) < 0:
+            raise ControllerError("INVALID_ARGUMENT", "The start is a frame from 0.")
+        if values.get("duration", 1) < 1:
+            raise ControllerError("INVALID_ARGUMENT", "The duration is at least 1 frame.")
+        if values.get("width", 1) <= 0 or values.get("height", 1) <= 0:
+            raise ControllerError("INVALID_ARGUMENT", "The width and the height are more than 0.")
+        if "start" in values:
+            layer.start = int(values["start"])
+        if "duration" in values:
+            layer.duration = int(values["duration"])
+        for name in ("x", "y", "width", "height"):
+            if name in values:
+                setattr(layer, name, values[name])
+        if visible is not None:
+            layer.visible = bool(visible)
+        return self._layer_changed("update", layer, rebuild=False)
+
+    def layer_place(self, asset_path, anchor="center", scale=None, keep_ratio=True, margin=0):
+        """Places a layer on the screen: anchor (center, top_left, top, top_right, left, right, bottom_left, bottom,
+        bottom_right) at margin pixels from the edges. scale: its size, 1 being one pixel of the picture per pixel of
+        the screen (None keeps its size); keep_ratio: the proportions of the picture, its height kept."""
+        layer = self._layer(asset_path)
+        if anchor not in ANCHORS:
+            raise ControllerError("INVALID_ARGUMENT", f"The anchor is one of {', '.join(ANCHORS)}.", anchor=anchor)
+        margin = number(margin, "margin")
+        image_height, image_width = layer.asset.image.shape[:2]
+        if scale is not None:
+            scale = number(scale, "scale")
+            if scale <= 0:
+                raise ControllerError("INVALID_ARGUMENT", "The scale is more than 0.")
+            layer.width, layer.height = image_width * scale, image_height * scale
+        elif keep_ratio:
+            layer.width = layer.height * image_width / image_height
+        share_x, share_y = ANCHORS[anchor]
+        screen_width, screen_height = images.SCREEN
+        layer.x = margin + share_x * (screen_width - 2 * margin - layer.width)
+        layer.y = margin + share_y * (screen_height - 2 * margin - layer.height)
+        return self._layer_changed("update", layer, rebuild=False)
+
+    def layer_fit(self, asset_path):
+        """Native size (shrunk to fit the screen), centred."""
+        layer = self._layer(asset_path)
+        layer.fit()
+        return self._layer_changed("fit", layer, rebuild=False)
+
+    def layer_order(self, asset_path, step=None, to_index=None):
+        """Draw order: step +1 brings the layer one forward (drawn later), -1 sends it back; or to_index (0 is drawn
+        first, under the others)."""
+        layer = self._layer(asset_path)
+        if (step is None) == (to_index is None):
+            raise ControllerError("INVALID_ARGUMENT", "Give either step or to_index.")
+        layers = self.project.layers
+        index = layers.index(layer)
+        if to_index is not None:
+            to_index = int(number(to_index, "to_index"))
+            if not 0 <= to_index < len(layers):
+                raise ControllerError("INVALID_ARGUMENT", f"to_index goes from 0 to {len(layers) - 1}.")
+            step = to_index - index
+        self.project.move_layer(layer, int(number(step, "step")))
+        return self._layer_changed("order", layer)
+
+    def layer_remove(self, asset_path):
+        layer = self._layer(asset_path)
+        self.project.remove_layer(layer)
+        self.layers_changed.emit(LayersChange("remove", layer.asset.path, assets=True))
+        self.toast.emit(f"{bold(layer.asset.name)} removed from the timeline")
+        return {"removed": layer.asset.path}
+
+    def layer_align_to_cut(self, asset_path, cut_index=None, split_name=None):
+        """The layer starts and ends with a cut of the game camera (its index in the cameras played) or a split."""
+        layer = self._layer(asset_path)
+        if (cut_index is None) == (split_name is None):
+            raise ControllerError("INVALID_ARGUMENT", "Give either cut_index or split_name.")
+        if cut_index is not None:
+            cuts = self.camera.list_game_cameras()["cameras"]
+            index = int(number(cut_index, "cut_index"))
+            if not 0 <= index < len(cuts):
+                raise ControllerError("CUT_NOT_FOUND", f"There is no cut {cut_index} ({len(cuts)} cuts).",
+                                      cut_index=cut_index, cuts=len(cuts))
+            start, end = cuts[index]["start"], cuts[index]["end"]
+        else:
+            split = next(((a, b) for name, a, b in self.player.splits if name == split_name), None)
+            if split is None:
+                raise ControllerError("SPLIT_NOT_FOUND", f"There is no split {split_name}.", name=split_name,
+                                      splits=[name for name, _, _ in self.player.splits])
+            start, end = split
+        layer.start, layer.duration = int(start), int(end) - int(start) + 1
+        return self._layer_changed("update", layer, rebuild=False)
+
+    # Texts: pictures drawn with a bitmap font of the game
+
+    @staticmethod
+    def text_fonts():
+        return {
+            "default_font": images.DEFAULT_FONT,
+            "default_color": images.DEFAULT_COLOR,
+            "fonts": [{"name": name, "characters": "".join(sorted(module.GLYPHS))} for name, module in images.FONTS.items()],
+        }
+
+    @staticmethod
+    def _text_spec(text, font=None, color=None, base=None):
+        """The {"text", "font", "color"} of a text, from base for what is None; FONT_UNKNOWN, INVALID_ARGUMENT."""
+        base = base or {"text": "", "font": images.DEFAULT_FONT, "color": images.DEFAULT_COLOR}
+        if font is not None and font not in images.FONTS:
+            raise ControllerError("FONT_UNKNOWN", f"There is no font {font}.", font=font, fonts=list(images.FONTS))
+        if color is not None and not COLOR.fullmatch(str(color).strip()):
+            raise ControllerError("INVALID_ARGUMENT", f"{color} is not a color #RRGGBB.", color=color)
+        return images.text_spec(base["text"] if text is None else str(text), font or base["font"],
+                                base["color"] if color is None else str(color).strip())
+
+    @staticmethod
+    def _text_report(spec):
+        width, height = images.FONTS[spec["font"]].size(spec["text"])
+        return {"missing_characters": images.missing_characters(spec), "drawable": images.drawable(spec),
+                "size": [width, height]}
+
+    def text_check(self, text, font=None):
+        """The characters the font does not have (they are not drawn) and the size of the picture, without making it."""
+        return self._text_report(self._text_spec(text, font))
+
+    def text_add(self, text, font=None, color=None, add_to_timeline=False, start=None, duration=None):
+        """A new text asset (font and color #RRGGBB: the defaults when None), put in the timeline when asked."""
+        spec = self._text_spec(text, font, color)
+        if not images.drawable(spec):
+            raise ControllerError("TEXT_NOT_DRAWABLE", f"{spec['font']} draws none of the characters of the text.",
+                                  **self._text_report(spec))
+        try:
+            asset = self.project.add_text(spec)
+        except Exception as error:
+            traceback.print_exc()
+            raise ControllerError("TEXT_FAILED", f"The text could not be made: {error}")
+        self.assets_changed.emit(AssetsChange("text", [asset], select=asset))
+        self.toast.emit(f"{bold(asset.name)} added: drag it into the timeline")
+        layer = self.layer_add(asset.path, start, duration) if add_to_timeline else None
+        return dict(self._text_report(spec), asset=self.asset_summary(asset), layer=layer)
+
+    def text_update(self, path, text=None, font=None, color=None):
+        """New text, font or color of a text asset; its layer keeps its place, its scale and its timing."""
+        asset = self._get(path)
+        if asset.kind != assets_module.TEXT:
+            raise ControllerError("NOT_A_TEXT", f"{asset.name} is not a text.", path=asset.path)
+        spec = self._text_spec(text, font, color, base=asset.text)
+        if not images.drawable(spec):
+            raise ControllerError("TEXT_NOT_DRAWABLE", f"{spec['font']} draws none of the characters of the text.",
+                                  **self._text_report(spec))
+        if spec != asset.text:
+            self.project.set_text(asset, spec)
+            self.layers_changed.emit(LayersChange("text", asset.path, assets=True))
+        return dict(self._text_report(spec), asset=self.asset_summary(asset), text=dict(asset.text))
+
+    # Custom objects and animations
+
+    def _members(self, members):
+        assets = [self._get(path) for path in members]
+        refused = [asset.path for asset in assets if not self.project.groupable(asset)]
+        if refused:
+            raise ControllerError("NOT_GROUPABLE", "Only models of the top level of the assets go into a custom "
+                                                   f"object: {', '.join(refused)}.", paths=refused)
+        if not assets:
+            raise ControllerError("INVALID_ARGUMENT", "A custom object needs at least one model.")
+        return list(dict.fromkeys(assets))
+
+    def custom_create(self, name, members, index=None):
+        """A custom object: models of the top level drawn together as one object (head, body, studs), animated by one
+        animation (an animation of a member goes to the object). index: its place in the assets (the end by default)."""
+        assets = self._members(members)
+        try:
+            custom = self.project.create_custom(name, assets, None if index is None else int(number(index, "index")))
+        except ProjectError as error:
+            raise ControllerError("INVALID_NAME", str(error), name=name)
+        self.assets_changed.emit(AssetsChange("custom", [custom], thumbnails=[custom], release=True, select=custom))
+        self.toast.emit(f"{bold(custom.name)} created: drop an animation on it")
+        return self.asset_summary(custom)
+
+    def custom_update(self, path, members):
+        """Other members for a custom object; it keeps its place, its name and its animation."""
+        custom = self._get(path)
+        if custom.kind != assets_module.CUSTOM:
+            raise ControllerError("NOT_A_CUSTOM", f"{custom.name} is not a custom object.", path=custom.path)
+        if custom.lock is not None:
+            raise ControllerError("LOCKED_ASSET", f"{custom.name} is locked by the template: its members stay.",
+                                  path=custom.path)
+        self.project.set_members(custom, self._members(members))
+        self.assets_changed.emit(AssetsChange("custom", thumbnails=[custom], release=True))
+        return self.asset_summary(custom)
+
+    def set_animation(self, target_path, animation_path=None):
+        """The one animation of a custom object or an archive with an armature; None removes it."""
+        project = self.project
+        target = self._get(target_path)
+        source = self._get(animation_path) if animation_path is not None else None
+        if not project.animatable(target):
+            raise ControllerError("NOT_ANIMATABLE", f"{target.name} takes no animation: only custom objects and archives "
+                                                    "with an armature of the top level do.", path=target.path)
+        if source is not None and source.kind != assets_module.ANIMATION:
+            raise ControllerError("NOT_AN_ANIMATION", f"{source.name} is not an animation.", path=source.path)
+        if project.set_animation(target, source):
+            if source is not None and project.animation_of(target) is not source:
+                self.assets_changed.emit(AssetsChange("animation"))
+                raise ControllerError("BIND_FAILED", f"{source.name} has nothing to drive {target.name}.",
+                                      path=target.path, animation=source.path)
+            if source is not None:
+                self.toast.emit(f"{bold(source.name)} animates {bold(target.name)}")
+            else:
+                self.toast.emit(f"{bold(target.name)} has no animation")
+        self.assets_changed.emit(AssetsChange("animation"))
+        return self.asset_summary(target)
+
+    def animation_bind(self, animation_path, target_path):
+        """The animation drives the target (in place of its animation)."""
+        return self.set_animation(target_path, animation_path)
+
+    def animation_unbind(self, animation_path, target_path=None):
+        """The animation no longer drives the target (every object it drives when target_path is None)."""
+        source = self._get(animation_path)
+        target = self._get(target_path) if target_path is not None else None
+        targets = self.project.bound_targets(source)
+        if target is not None and target not in targets:
+            raise ControllerError("NOT_BOUND", f"{source.name} does not animate {target.name}.", path=source.path)
+        self.project.unbind(source, target)
+        self.assets_changed.emit(AssetsChange("animation"))
+        return {"animation": source.path, "unbound": [t.path for t in targets if target is None or t is target]}
+
+    def set_swapped(self, swapped):
+        """The swap switch of a template: its slots take the other archives of the .pck, linked at once."""
+        if self.project.template is None:
+            raise ControllerError("NO_TEMPLATE", "The project is not a template.")
+        linked = self.project.set_swapped(bool(swapped))
+        self.assets_changed.emit(AssetsChange("animation"))
+        if linked:
+            self.toast.emit(", ".join(f"{bold(target.name)} {html.escape(source.stem) if source else '(none)'}"
+                                      for target, source in linked))
+        return {"swapped": self.project.template.swapped,
+                "linked": [{"target": target.path, "animation": source.path if source else None}
+                           for target, source in linked]}
+
+    def role_set(self, path, role):
+        """What a top level asset or custom object is for the script of a template ("map", "gol", "bal1"...); None
+        or "" removes it."""
+        asset = self._get(path)
+        if asset.parent is not None:
+            raise ControllerError("INVALID_ARGUMENT", f"{asset.path} is in a package: its role comes from the template.",
+                                  path=asset.path)
+        role = str(role).strip() if role else None
+        if role is not None and not re.fullmatch(r"[A-Za-z0-9_]+", role):
+            raise ControllerError("INVALID_ARGUMENT", f"{role!r} is not a role (letters, digits, _).", role=role)
+        if asset.role != role:
+            asset.role = role
+            self.project.scene.revision += 1
+            self.project.touch()
+        self.assets_changed.emit(AssetsChange("role"))
+        return self.asset_summary(asset)
+
+    # Squirrel scripts
+
+    def _script(self, path):
+        asset = self._get(path)
+        if asset.kind != assets_module.SQUIRREL or asset.parent is not None:
+            raise ControllerError("NOT_A_SCRIPT", f"{asset.name} is not a Squirrel script of the project.", path=asset.path)
+        return asset
+
+    @staticmethod
+    def source_text(data):
+        """The text of a script source: UTF-8, else Shift-JIS, else Latin-1."""
+        for encoding in ("utf-8", "shift-jis", "latin-1"):
+            try:
+                return data.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+        return data.decode("latin-1", "replace")
+
+    def script_get(self, path):
+        """The source of a script (a .nutb is decompiled when imported), its compiler error, the file it is written to."""
+        asset = self._script(path)
+        compiled = squirrel.is_compiled(asset.data)
+        return {
+            "path": asset.path,
+            "source": None if compiled else self.source_text(asset.data),
+            "compiled": compiled,
+            "error": asset.error,
+            "source_path": asset.source_path,
+            "reference": self.project.reference is asset,
+        }
+
+    def script_set_source(self, path, source):
+        """New source of a script: compiled first (SCRIPT_ERROR with the message of the compiler, nothing changes),
+        then kept and written to the file it was imported from, if any (as source for a .nut, compiled for a .nutb).
+        Without the compiler (not Windows), it is kept in the project only, with a warning."""
+        asset = self._script(path)
+        if squirrel.is_compiled(asset.data):
+            raise ControllerError("SCRIPT_READ_ONLY", f"{asset.name} could not be decompiled: it cannot be edited.",
+                                  path=asset.path)
+        data = source.encode("utf-8") if isinstance(source, str) else bytes(source)
+        warning = None
+        try:
+            self.project.write_script(asset, data)
+        except squirrel.SquirrelUnavailable as error:
+            warning = f"{error}\nThe changes are kept in the project only."
+            asset.data = data
+            self.project.touch()
+        except squirrel.SquirrelError as error:
+            raise ControllerError("SCRIPT_ERROR", f"{asset.name} does not compile:\n\n{error}", path=asset.path,
+                                  error=str(error))
+        except OSError as error:
+            raise ControllerError("WRITE_FAILED", f"{asset.source_path} could not be written: {error}",
+                                  path=asset.source_path)
+        self.assets_changed.emit(AssetsChange("script"))
+        return {"path": asset.path, "written": asset.source_path if warning is None else None, "warning": warning}
+
+    def _convert_script(self, path, compile_, overwrite):
+        asset = self._script(path)
+        if not squirrel.available():
+            code = "UNSUPPORTED_PLATFORM" if sys.platform != "win32" else "TOOLS_MISSING"
+            raise ControllerError(code, "Squirrel scripts are converted by the Windows tools of tools/, which are not "
+                                        "available here.")
+        if compile_:
+            try:
+                squirrel.compile(asset.data, asset.name)
+            except squirrel.SquirrelError as error:
+                raise ControllerError("SCRIPT_ERROR", f"{asset.name} could not be compiled:\n\n{error}",
+                                      path=asset.path, error=str(error))
+        project = self.project
+        name = asset.stem + (".nutb" if compile_ else ".nut")
+        # The asset keeps the source text either way, a .nutb is compiled again when it is written
+        data = asset.data
+        existing = next((a for a in project.items if a.name.lower() == name.lower()), None)
+        allowed, rule = project.import_rule(name)
+        if rule is not None and existing is None:
+            # A template holds one script: the converted one takes its place
+            existing = project.holder(rule)
+        elif not allowed:
+            raise ControllerError("NOT_TAKEN", f"{name} cannot be imported in this project.", name=name)
+        if existing is not None and existing is not asset and not overwrite:
+            raise ControllerError("ASSET_EXISTS", f"{name} already exists: replace it (overwrite).", name=name,
+                                  path=existing.path)
+        removed = []
+        try:
+            if existing is not None:
+                removed = [existing]
+                added, _ = project.replace(existing, name, data)
+            else:
+                added = project.add(name, data)
+        except ProjectError as error:
+            raise ControllerError("LOCKED_ASSET", str(error), path=existing.path if existing else None)
+        project.check_script(added)
+        self.assets_changed.emit(AssetsChange("convert", [added], removed, select=added))
+        self.toast.emit(f"{bold(name)} added to the assets")
+        return self.asset_summary(added)
+
+    def script_compile(self, path, overwrite=False):
+        """A .nutb asset made from the script, compiled when written (overwrite: in place of an asset of that name)."""
+        return self._convert_script(path, True, overwrite)
+
+    def script_decompile(self, path, overwrite=False):
+        """A .nut asset made from the script: its source text."""
+        return self._convert_script(path, False, overwrite)
+
+    # Renders without a window
+
+    def offscreen(self):
+        """The OpenGL context without a window of the renders (thumbnails, render_frame, export_mp4), made when first
+        needed, on the owner thread."""
+        if self._offscreen is None:
+            import offscreen as offscreen_module
+            self._offscreen = offscreen_module.Offscreen()
+        return self._offscreen
+
+    def _release_offscreen(self):
+        if self._offscreen is not None:
+            self._offscreen.release_scene()
+
+    def _render_view(self, frame, width, height, camera):
+        """The View a frame is drawn from: "current" (as the player draws it), "game" or "free"."""
+        from player import FREE, GAME, copy_view
+        if camera not in ("current", GAME, FREE):
+            raise ControllerError("INVALID_ARGUMENT", f"The camera is current, game or free, not {camera!r}.")
+        if camera == "current":
+            camera = self.camera.mode
+        view = copy_view(self.camera.view)
+        view.width, view.height = width, height
+        pose = self.project.scene.camera_at(frame) if camera == GAME else None
+        if pose is not None:
+            view.update_game(*pose)
+        else:
+            view.update_orbit()
+        return view
+
+    @staticmethod
+    def _render_size(width, height):
+        width, height = int(number(width, "width")), int(number(height, "height"))
+        if not (1 <= width <= 4096 and 1 <= height <= 4096):
+            raise ControllerError("INVALID_ARGUMENT", "The size goes from 1 to 4096 pixels.")
+        return width, height
+
+    def render_pixels(self, frame=None, width=800, height=480, camera="current", layers=True, outlines=None,
+                      lighting=None, antialias=True):
+        """(height, width, 3) uint8 pixels of a frame drawn without a window, top row first (see render_frame)."""
+        return self._render(self.offscreen(), frame, width, height, camera, layers, outlines, lighting, antialias)
+
+    def _render(self, offscreen, frame, width, height, camera, layers, outlines, lighting, antialias=True):
+        if frame is None:
+            frame = self.player.frame
+        frame = int(max(0, min(self.player.last_frame, int(number(frame, "frame")))))
+        width, height = self._render_size(width, height)
+        view = self._render_view(frame, width, height, camera)
+        try:
+            return offscreen.render(
+                self.project.scene, view, frame, width, height,
+                outlines=self.outlines if outlines is None else bool(outlines),
+                lighting=self.lighting if lighting is None else bool(lighting),
+                layers=self.project.layers_at(frame) if layers else (), samples=None if antialias else 0)
+        except Exception as error:
+            traceback.print_exc()
+            raise ControllerError("RENDER_FAILED", f"Frame {frame} could not be drawn: {error}", frame=frame)
+
+    def render_frame(self, frame=None, width=800, height=480, camera="current", layers=True, outlines=None,
+                     lighting=None, antialias=True):
+        """PNG bytes of a frame (the frame shown by default) drawn without a window, from the camera "current" (as the
+        player draws it), "game" or "free"; layers: the pictures of the timeline; outlines and lighting as the player
+        draws them when None. The view of the window does not move."""
+        from PIL import Image
+        pixels = self.render_pixels(frame, width, height, camera, layers, outlines, lighting, antialias)
+        stream = io.BytesIO()
+        Image.fromarray(pixels).save(stream, "PNG")
+        return stream.getvalue()
+
+    def export_mp4(self, path, wait=True, overwrite=True, width=EXPORT_SIZE[0], height=EXPORT_SIZE[1],
+                   camera="current", layers=True, progress=None):
+        """Writes every frame to an H.264 .mp4 at 30 fps, drawn as render_frame draws them, in a job.
+
+        wait=True renders now and returns the result; wait=False returns the job: the frames are encoded in a worker
+        thread and drawn on the owner thread through call_on_owner (headless, without one, the worker thread draws
+        them in an OpenGL context of its own). progress(job), for the window, is called on the owner thread after each
+        frame when wait is True (job.cancel() stops the export). A cancelled or failed export leaves no file."""
+        from video import Mp4Writer
+        if not path.lower().endswith(".mp4"):
+            path += ".mp4"
+        path = os.path.abspath(path)
+        if os.path.exists(path) and not overwrite:
+            raise ControllerError("FILE_EXISTS", f"{path} already exists.", path=path)
+        if not os.path.isdir(os.path.dirname(path)):
+            raise ControllerError("INVALID_ARGUMENT", f"The folder of {path} does not exist.", path=path)
+        width, height = self._render_size(width, height)
+        self._render_view(0, width, height, camera)
+        self.player.pause()
+        last = self.player.last_frame
+        outlines, lighting = self.outlines, self.lighting
+
+        def draw(frame, offscreen=None):
+            return self._render(offscreen or self.offscreen(), frame, width, height, camera, layers, outlines, lighting)
+
+        def draw_on_owner(frame):
+            # The frame is drawn on the owner thread (OpenGL), its encoding stays in the worker thread
+            box, done = [], threading.Event()
+
+            def owner_part():
+                try:
+                    box.append(draw(frame))
+                except Exception as error:
+                    box.append(error)
+                finally:
+                    done.set()
+
+            self.call_on_owner(owner_part)
+            done.wait()
+            if isinstance(box[0], Exception):
+                raise box[0]
+            return box[0]
+
+        def work(job):
+            job.set_progress(0, last + 1, "Rendering the video")
+            writer = None
+            own = None
+            try:
+                if not wait and not self._owner_loop:
+                    import offscreen as offscreen_module
+                    own = offscreen_module.Offscreen()
+                writer = Mp4Writer(path, width, height, 30)
+                for frame in range(last + 1):
+                    job.check_cancel()
+                    if own is not None:
+                        pixels = draw(frame, own)
+                    else:
+                        pixels = draw(frame) if wait else draw_on_owner(frame)
+                    writer.append(pixels)
+                    job.set_progress(frame + 1)
+                    if progress is not None and wait:
+                        progress(job)
+                job.check_cancel()
+                writer.close()
+                writer = None
+            except BaseException:
+                if writer is not None:
+                    try:
+                        writer.close()
+                    except Exception:
+                        pass
+                if os.path.exists(path):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                raise
+            finally:
+                if own is not None:
+                    own.release()
+                    own.ctx.release()
+                if wait:
+                    self._release_offscreen()
+            return {"path": path, "frames": last + 1, "width": width, "height": height, "size": os.path.getsize(path)}
+
+        def finish(result):
+            self.toast.emit(f"{bold(os.path.basename(path))} exported")
+            return result
+
+        job = self.jobs.run("export", f"Exporting {os.path.basename(path)}", work, finish, background=not wait)
+        if not wait:
+            return job.to_json()
+        if job.status == CANCELLED:
+            raise ControllerError("CANCELLED", "The export was cancelled.", job=job.id)
+        if job.status == FAILED:
+            raise ControllerError("EXPORT_FAILED", f"The video could not be written: {job.error}", job=job.id, path=path)
+        return job.result
+
     # Jobs
 
     def job_status(self, job_id):
@@ -794,4 +1544,10 @@ class StudioController:
         """Waits for a job (not on the owner thread for a job that finishes there, see Job.wait)."""
         job = self.jobs.get(job_id)
         job.wait(timeout)
+        return job.to_json()
+
+    def job_cancel(self, job_id):
+        """Asks a job to stop (an export stops at its next frame; other jobs run to their end)."""
+        job = self.jobs.get(job_id)
+        job.cancel()
         return job.to_json()
