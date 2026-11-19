@@ -1,0 +1,215 @@
+"""The MCP server (studio_mcp/) through the SDK client: the server without a window on stdio (a process), and the
+streamable HTTP server of the window started in this process on a free port, with a controller without a window."""
+import asyncio
+import base64
+import io
+import json
+import os
+import sys
+import threading
+
+import httpx2
+import pytest
+from mcp import Client, StdioServerParameters
+from mcp.client.streamable_http import streamable_http_client
+from PIL import Image
+
+import ops
+from conftest import ROOT
+from controller import StudioController
+from preferences import Preferences
+from studio_mcp.dispatch import OwnerThread
+from studio_mcp.server import HttpServer, build_server, read_connection, remove_connection, write_connection
+from test_registry import _counting_registry
+
+
+def _run(coroutine):
+    return asyncio.run(coroutine)
+
+
+def _error(result):
+    assert result.is_error
+    data = json.loads(result.content[0].text)
+    assert data == result.structured_content
+    assert set(data) == {"code", "message", "details"}
+    return data
+
+
+def _png(result):
+    image = next(content for content in result.content if content.type == "image")
+    assert image.mime_type == "image/png"
+    return Image.open(io.BytesIO(base64.b64decode(image.data)))
+
+
+# Without a window, on stdio
+
+def test_headless_stdio():
+    params = StdioServerParameters(command=sys.executable, args=[os.path.join(ROOT, "main.py"), "--mcp-headless"],
+                                   cwd=ROOT)
+
+    async def session():
+        async with Client(params, read_timeout_seconds=120) as client:
+            assert 'docs_read("guide")' in client.instructions
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            assert set(tools) == {op.tool_name for op in ops.REGISTRY.list()}
+            assert tools["player_seek"].input_schema == ops.REGISTRY.get("player.seek").input_schema()
+            assert tools["player_get"].annotations.read_only_hint
+            assert not tools["player_seek"].annotations.read_only_hint
+
+            result = await client.call_tool("player_get", {})
+            assert not result.is_error and result.structured_content["fps"] == 30
+            assert json.loads(result.content[0].text) == result.structured_content
+
+            result = await client.call_tool("player_seek", {"frame": 12})
+            assert not result.is_error and result.structured_content["frame"] == 0     # empty project: last_frame 0
+
+            assert _error(await client.call_tool("player_seek", {}))["code"] == "INVALID_ARGUMENT"
+            assert _error(await client.call_tool("job_status", {"job_id": "job-9"}))["code"] == "JOB_NOT_FOUND"
+
+            result = await client.call_tool("render_frame", {"width": 64, "height": 40})
+            assert not result.is_error and _png(result).size == (64, 40)
+            assert result.structured_content["width"] == 64
+
+            result = await client.call_tool("docs_list", {})
+            assert "guide" in [topic["topic"] for topic in result.structured_content["topics"]]
+            result = await client.call_tool("docs_read", {"topic": "guide"})
+            assert result.content[0].text.startswith("# studio_render")
+
+            resources = {resource.uri: resource for resource in (await client.list_resources()).resources}
+            assert set(resources) >= {"studio-render://project", "studio-render://player"}
+            document = await client.read_resource("studio-render://project")
+            assert json.loads(document.contents[0].text)["engine"]
+
+    _run(session())
+
+
+# The window's transport: streamable HTTP, in this process
+
+@pytest.fixture
+def http_server(tmp_path):
+    """(HttpServer, controller, release) on a free port; the controller has no window, its owner is an OwnerThread.
+    The registry has test.count, a job that waits for release between its steps."""
+    owner = OwnerThread()
+    controller = owner.submit(lambda: StudioController("IE4", Preferences(str(tmp_path / "studio_render.ini")),
+                                                       call_on_owner=owner)).result()
+    release = threading.Event()
+    release.set()
+    server = build_server(controller, owner.submit, _counting_registry(release))
+    http = HttpServer(server, port=0).start()
+    yield http, controller, release
+    release.set()
+    http.stop()
+    owner.stop()
+
+
+def _client(http, token=None):
+    headers = {"Authorization": f"Bearer {token or http.token}"}
+    transport = streamable_http_client(http.url, http_client=httpx2.AsyncClient(headers=headers,
+                                                                               timeout=httpx2.Timeout(30, read=120)))
+    return Client(transport)
+
+
+def test_http_token_and_origin(http_server):
+    http, _, _ = http_server
+    assert http.port and http.url == f"http://127.0.0.1:{http.port}/mcp"
+    body = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    accept = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    with httpx2.Client(timeout=10) as client:
+        assert client.post(http.url, json=body, headers=accept).status_code == 401
+        assert client.post(http.url, json=body, headers=dict(accept, Authorization="Bearer wrong")).status_code == 401
+        good = dict(accept, Authorization=f"Bearer {http.token}")
+        assert client.post(http.url, json=body, headers=dict(good, Origin="http://evil.example")).status_code == 403
+        assert client.post(http.url, json=body, headers=dict(good, Origin="http://localhost:3000")).status_code != 403
+
+    async def refused():
+        async with _client(http, "wrong") as client:
+            await client.list_tools()
+
+    with pytest.raises(Exception):
+        _run(refused())
+
+
+def test_http_calls(http_server):
+    http, controller, _ = http_server
+
+    async def session():
+        async with _client(http) as client:
+            assert "studio_render" in client.instructions
+            result = await client.call_tool("project_info", {})
+            assert not result.is_error and result.structured_content["engine"] == "IE4"
+
+            result = await client.call_tool("render_frame", {"width": 80, "height": 48, "camera": "free"})
+            assert not result.is_error and _png(result).size == (80, 48)
+
+            data = _error(await client.call_tool("render_frame", {"width": 0}))
+            assert data["code"] == "INVALID_ARGUMENT" and data["details"]["errors"][0]["parameter"] == "width"
+            data = _error(await client.call_tool("project_save", {}))
+            assert data["code"] == "PATH_REQUIRED"
+            assert _error(await client.call_tool("no_such_tool", {}))["code"] == "UNKNOWN_OPERATION"
+
+            document = await client.read_resource("studio-render://player")
+            assert json.loads(document.contents[0].text)["frame"] == 0
+
+    _run(session())
+
+
+def test_http_jobs_and_progress(http_server):
+    http, controller, release = http_server
+
+    async def session():
+        async with _client(http) as client:
+            seen = []
+
+            async def progress(done, total, message):
+                seen.append((done, total, message))
+
+            result = await client.call_tool("test_count", {"steps": 3}, progress_callback=progress)
+            assert not result.is_error, result.content[0].text
+            assert result.structured_content["status"] == "done"
+            assert result.structured_content["result"] == {"counted": 3}
+            assert seen and seen[-1] == (3.0, 3.0, "counted")
+
+            release.clear()
+            job = (await client.call_tool("test_count", {"steps": 2, "wait": False})).structured_content
+            assert job["status"] == "running"
+            status = await client.call_tool("job_status", {"job_id": job["id"]})
+            assert status.structured_content["status"] == "running"
+            waited = await client.call_tool("job_wait", {"job_id": job["id"], "timeout": 0.2})
+            assert waited.structured_content["status"] == "running"
+            # Other calls go on while a job runs
+            assert not (await client.call_tool("player_get", {})).is_error
+            release.set()
+            waited = await client.call_tool("job_wait", {"job_id": job["id"]}, progress_callback=progress)
+            assert waited.structured_content["status"] == "done"
+
+            release.clear()
+            job = (await client.call_tool("test_count", {"steps": 2, "wait": False})).structured_content
+            await client.call_tool("job_cancel", {"job_id": job["id"]})
+            release.set()
+            data = _error(await client.call_tool("job_wait", {"job_id": job["id"]}))
+            assert data["code"] == "CANCELLED" and data["details"]["job"]["status"] == "cancelled"
+
+    _run(session())
+
+
+def test_connection_file(http_server, tmp_path):
+    http, _, _ = http_server
+    path = str(tmp_path / "studio_render" / "mcp.json")
+    write_connection(http, "C:/projects/a.srp", path)
+    data = read_connection(path)
+    assert data["port"] == http.port and data["token"] == http.token and data["pid"] == os.getpid()
+    assert data["url"] == http.url and data["project"] == "C:/projects/a.srp"
+    # Written by another process: left in place
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(dict(data, pid=data["pid"] + 1), stream)
+    remove_connection(path)
+    assert os.path.exists(path)
+    write_connection(http, None, path)
+    remove_connection(path)
+    assert not os.path.exists(path) and read_connection(path) is None
+
+
+def test_port_taken(http_server):
+    http, _, _ = http_server
+    with pytest.raises(OSError):
+        HttpServer(http.server, port=http.port).start()

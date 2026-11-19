@@ -22,6 +22,7 @@ from overlays import OverlayRenderer
 from player import FPS, FREE, GAME, SPEEDS, MonotonicClock, timecode, two
 from preferences import Preferences, SCREENSHOT_CLIPBOARD, SCREENSHOT_FILE
 from renderer import Renderer
+from studio_mcp.qt import QtDispatcher
 from version import VERSION
 
 APP = "studio_render"
@@ -2106,31 +2107,15 @@ class EngineBox(QtWidgets.QComboBox):
     pass
 
 
-class OwnerCalls(QtCore.QObject):
-    """The call_on_owner of the controller: a function sent from any thread runs on the Qt thread."""
-
-    invoke = QtCore.Signal(object)
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.invoke.connect(self._run, QtCore.Qt.QueuedConnection)
-
-    @staticmethod
-    def _run(function):
-        function()
-
-    def __call__(self, function):
-        self.invoke.emit(function)
-
-
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, args):
         super().__init__()
         self.setAcceptDrops(True)
         self.resize(1440, 860)
-        self._owner_calls = OwnerCalls(self)
+        # Calls from other threads (background jobs, the MCP server) run on the Qt thread
+        self.dispatcher = QtDispatcher(self)
         self.controller = StudioController(getattr(args, "engine", None), Preferences(),
-                                           call_on_owner=self._owner_calls, wait_job=self._wait_job,
+                                           call_on_owner=self.dispatcher, wait_job=self._wait_job,
                                            clock=MonotonicClock())
         self.preferences = self.controller.preferences
         self.selected_layer = None      # picture of the timeline selected in the player and the timeline
@@ -3201,4 +3186,7 @@ def run(args):
     app.setStyleSheet(STYLE)
     window = MainWindow(args)
     window.show()
+    if getattr(args, "mcp", False):
+        from studio_mcp import serve_window
+        serve_window(window, getattr(args, "mcp_port", None))
     return app.exec()

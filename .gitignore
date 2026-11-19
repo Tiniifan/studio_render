@@ -24,7 +24,7 @@ tools/templates/
 out/
 
 # Local documents
-docs/
+/docs/
 /build_venv
 
 # Tests: local fixture paths (game data stays outside the repository), reference screenshots (derived from game data)

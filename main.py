@@ -102,11 +102,22 @@ def main(argv=None):
     parser.add_argument("--pitch", type=float, default=8.0, help="orbit elevation in degrees")
     parser.add_argument("--zoom", type=float, default=0.0, help="zoom steps (positive is closer)")
     parser.add_argument("--no-outlines", action="store_true")
+    parser.add_argument("--mcp", action="store_true",
+                        help="serve the window to AI agents: MCP server on streamable HTTP at 127.0.0.1 (connection "
+                             "and token in %%LOCALAPPDATA%%/studio_render/mcp.json)")
+    parser.add_argument("--mcp-port", type=int, metavar="PORT", help="port of the MCP server; by default 8765, or "
+                        "another free port when 8765 is taken")
+    parser.add_argument("--mcp-headless", action="store_true",
+                        help="MCP server on stdin/stdout without a window")
     args = parser.parse_args(argv)
 
     if args.screenshot:
         screenshot(args)
         return 0
+    if args.mcp_headless:
+        from studio_mcp import run_headless
+        return run_headless(args.engine)
+    args.mcp = args.mcp or args.mcp_port is not None
 
     from viewer import run
     return run(args)

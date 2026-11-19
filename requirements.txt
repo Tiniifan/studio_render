@@ -2,6 +2,8 @@ numpy>=1.24
 moderngl>=5.8
 PySide6>=6.5
 Pillow>=9.0
+# MCP server (main.py --mcp, --mcp-headless): the official SDK, pinned (its API changes between versions)
+mcp==2.3.0
 # .mp4 export off Windows only (on Windows it uses Media Foundation, video.py)
 imageio>=2.31; sys_platform != "win32"
 imageio-ffmpeg>=0.5; sys_platform != "win32"

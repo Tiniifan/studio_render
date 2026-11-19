@@ -1,0 +1,252 @@
+"""The MCP server of studio_render: the operations of the registry (ops) as tools, its resources as resources.
+
+build_server(controller, submit) makes the server (the low level Server of the mcp SDK); every call runs on the
+owner thread of the controller through submit (ops/runner.py). Two transports:
+* run_stdio(server): stdin/stdout, the server without a window (main.py --mcp-headless);
+* HttpServer: streamable HTTP on 127.0.0.1 in a thread of its own, for the window (main.py --mcp). A client sends
+  the token in "Authorization: Bearer <token>"; a request from a web page of another origin is refused. The port and
+  the token are written to the connection file (connection_path()) for the console and the clients.
+
+Results: a dict goes as structured content and as JSON text, a list or a number as {"result": ...}, a string as
+text, an Image as image content (with its info as JSON text). A ControllerError, or any error, is a tool error whose
+text and structured content are {code, message, details}.
+"""
+import base64
+import hmac
+import json
+import os
+import socket
+import threading
+import time
+import traceback
+
+import mcp_types as types
+from mcp.server.lowlevel import Server
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.shared.exceptions import MCPError
+
+import ops
+from version import VERSION
+
+NAME = "studio_render"
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+PATH = "/mcp"
+
+INSTRUCTIONS = """studio_render is a viewer of the 3D files of Level-5 3DS games (Inazuma Eleven GO, Yo-kai Watch, \
+Professor Layton...): models, animations, cameras and effects drawn as the games draw them, laid out on a timeline \
+with pictures and texts to make previews (of special techniques...) exported as videos.
+
+Start by calling docs_read("guide"): it explains the vocabulary (project, asset, package, custom object, layer, \
+engine...), the workflow and the conventions (30 fps frames, 400x240 3DS screen). Assets are designated by their \
+path (asset_list). Long operations (installing an engine, exporting) run as jobs: job_status, job_wait, job_cancel. \
+Errors come as {code, message, details}. Check your work with render_frame, which returns an image."""
+
+
+def tool_of(op):
+    """The MCP Tool of an operation."""
+    return types.Tool(
+        name=op.tool_name,
+        description=op.description,
+        input_schema=op.input_schema(),
+        annotations=types.ToolAnnotations(title=op.name, read_only_hint=not op.mutates),
+    )
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def tool_result(result):
+    """The CallToolResult of an operation's result."""
+    if isinstance(result, ops.Image):
+        content = [types.ImageContent(type="image", data=base64.b64encode(result.data).decode("ascii"),
+                                      mime_type=result.mime_type)]
+        if result.info:
+            content.append(types.TextContent(type="text", text=_json(result.info)))
+        return types.CallToolResult(content=content, structured_content=result.info or None)
+    if isinstance(result, str):
+        return types.CallToolResult(content=[types.TextContent(type="text", text=result)])
+    structured = result if isinstance(result, dict) else {"result": result}
+    return types.CallToolResult(content=[types.TextContent(type="text", text=_json(result))],
+                                structured_content=json.loads(_json(structured)))
+
+
+def error_result(error):
+    """The tool error of an exception: {code, message, details}."""
+    if not isinstance(error, ops.registry.ControllerError):
+        traceback.print_exception(error)
+    data = json.loads(_json(ops.error_json(error)))
+    return types.CallToolResult(content=[types.TextContent(type="text", text=_json(data))], structured_content=data,
+                                is_error=True)
+
+
+def build_server(controller, submit, registry=None, instructions=INSTRUCTIONS):
+    """The MCP server of a controller; submit(fn, *args) -> Future runs a call on its owner thread."""
+    registry = registry or ops.REGISTRY
+
+    async def list_tools(ctx, params):
+        return types.ListToolsResult(tools=[tool_of(op) for op in registry.list()])
+
+    async def call_tool(ctx, params):
+        async def progress(done, total, message):
+            await ctx.session.report_progress(done, total, message)
+
+        try:
+            result = await ops.invoke(registry, params.name, params.arguments or {}, controller, submit, progress)
+        except Exception as error:
+            return error_result(error)
+        return tool_result(result)
+
+    async def list_resources(ctx, params):
+        return types.ListResourcesResult(resources=[
+            types.Resource(uri=resource.uri, name=resource.name, description=resource.description,
+                           mime_type=resource.mime_type)
+            for resource in registry.resources.values()])
+
+    async def read_resource(ctx, params):
+        uri = str(params.uri)
+        try:
+            resource, document = await ops.read_resource(registry, uri, controller, submit)
+        except Exception as error:
+            data = ops.error_json(error)
+            raise MCPError(types.INVALID_PARAMS if data["code"] == "UNKNOWN_RESOURCE" else types.INTERNAL_ERROR,
+                           data["message"], data)
+        text = document if isinstance(document, str) else _json(document)
+        return types.ReadResourceResult(contents=[types.TextResourceContents(uri=uri, mime_type=resource.mime_type,
+                                                                             text=text)])
+
+    return Server(NAME, version=VERSION, title="studio_render", instructions=instructions,
+                  on_list_tools=list_tools, on_call_tool=call_tool,
+                  on_list_resources=list_resources, on_read_resource=read_resource)
+
+
+async def run_stdio(server):
+    """Serves one client on stdin/stdout until it closes them."""
+    from mcp.server.stdio import stdio_server
+    async with stdio_server() as (read_stream, write_stream):
+        await server.run(read_stream, write_stream, server.create_initialization_options())
+
+
+# Streamable HTTP
+
+class _TokenCheck:
+    """ASGI middleware: an HTTP request without "Authorization: Bearer <token>" is refused (401)."""
+
+    def __init__(self, app, token):
+        self.app = app
+        self.expected = f"Bearer {token}".encode()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            given = dict(scope.get("headers") or []).get(b"authorization", b"")
+            if not hmac.compare_digest(given, self.expected):
+                body = _json({"code": "UNAUTHORIZED", "message": "Missing or wrong bearer token (see mcp.json)."})
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [(b"content-type", b"application/json"),
+                                        (b"www-authenticate", b"Bearer")]})
+                await send({"type": "http.response.body", "body": body.encode()})
+                return
+        await self.app(scope, receive, send)
+
+
+class HttpServer:
+    """The MCP server on streamable HTTP, in a thread of its own (its asyncio loop runs uvicorn).
+
+    port 0 takes a free port; start() raises OSError when the port is taken. url and port are known after start()."""
+
+    def __init__(self, server, port=DEFAULT_PORT, token=None, host=HOST):
+        import secrets
+        self.server = server
+        self.host = host
+        self.port = port
+        self.token = token or secrets.token_urlsafe(32)
+        self._uvicorn = None
+        self._thread = None
+        self._socket = None
+
+    @property
+    def url(self):
+        return f"http://{self.host}:{self.port}{PATH}"
+
+    def app(self):
+        security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=[f"{self.host}:*", "localhost:*"],
+            allowed_origins=[f"http://{self.host}:*", "http://localhost:*"])
+        app = self.server.streamable_http_app(streamable_http_path=PATH, host=self.host,
+                                              transport_security=security)
+        return _TokenCheck(app, self.token)
+
+    def start(self, timeout=10):
+        import uvicorn
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.bind((self.host, self.port))
+        except OSError:
+            sock.close()
+            raise
+        self._socket = sock
+        self.port = sock.getsockname()[1]
+        config = uvicorn.Config(self.app(), log_level="warning", lifespan="on", loop="asyncio",
+                                ws="none")
+        self._uvicorn = uvicorn.Server(config)
+        self._thread = threading.Thread(target=self._uvicorn.run, kwargs={"sockets": [sock]},
+                                        name="studio_render MCP", daemon=True)
+        self._thread.start()
+        deadline = time.monotonic() + timeout
+        while not self._uvicorn.started:
+            if not self._thread.is_alive() or time.monotonic() > deadline:
+                raise OSError(f"The MCP server did not start on {self.host}:{self.port}.")
+            time.sleep(0.02)
+        return self
+
+    def stop(self, timeout=5):
+        if self._uvicorn is not None:
+            self._uvicorn.should_exit = True
+            self._thread.join(timeout)
+            self._uvicorn = None
+        if self._socket is not None:
+            self._socket.close()
+            self._socket = None
+
+
+# The connection file: how the console and the clients find the window's server
+
+def connection_path():
+    """%LOCALAPPDATA%/studio_render/mcp.json (~/.local/share/studio_render/mcp.json elsewhere)."""
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return os.path.join(base, "studio_render", "mcp.json")
+
+
+def write_connection(http, project_path=None, path=None):
+    """Writes {url, host, port, token, pid, project} for the server of this process."""
+    path = path or connection_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = {"url": http.url, "host": http.host, "port": http.port, "token": http.token, "pid": os.getpid(),
+            "project": project_path, "version": VERSION}
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as stream:
+        json.dump(data, stream, indent=2)
+    os.replace(temporary, path)
+    return path
+
+
+def read_connection(path=None):
+    """The connection file, or None when there is none (or it cannot be read)."""
+    try:
+        with open(path or connection_path(), encoding="utf-8") as stream:
+            return json.load(stream)
+    except (OSError, ValueError):
+        return None
+
+
+def remove_connection(path=None):
+    """Removes the connection file when it is this process's (another window may have written it since)."""
+    path = path or connection_path()
+    data = read_connection(path)
+    if data is not None and data.get("pid") == os.getpid():
+        try:
+            os.remove(path)
+        except OSError:
+            pass
