@@ -106,8 +106,12 @@ def test_parser_has_every_operation():
     parser = cli.build_parser()
     for op in ops.REGISTRY.list():
         domain, verb = cli.command_words(op)
-        ns = parser.parse_args([domain, verb] + [f"--{p.name.replace('_', '-')}=1" for p in op.params
-                                                 if p.required and cli.argument_spec(p.annotation)[0] == "value"])
+        argv = [domain, verb]
+        for param in op.params:
+            kind, spec = cli.argument_spec(param.annotation)
+            if param.required and kind == "value":
+                argv.append(f"--{param.name.replace('_', '-')}={spec.get('choices', ['1'])[0]}")
+        ns = parser.parse_args(argv)
         assert ns._operation == op.name
     commands = {entry["command"]: entry for entry in cli.catalog()["commands"]}
     assert set(commands) == {cli.command_of(op) for op in ops.REGISTRY.list()}
@@ -349,4 +353,48 @@ def test_session_start_errors(tmp_path):
     bad.write_text("not json", encoding="utf-8")
     code, _, err = _cli("session", "start", "--project", str(bad))
     assert code == 3 and json.loads(err)["code"] == "PROJECT_INVALID"
+    assert _json_out(["session", "list"])["instances"] == []
+
+
+def test_new_operations_in_the_console(srp, tmp_path):
+    """A few operations of every kind through the console: standalone, image, list and JSON parameters."""
+    assert _json_out(["text", "check", "Ab"])["drawable"] is True              # standalone: no target
+    assert "### layer_place" in _json_out(["docs", "read", "operations"])["text"]
+    picture = tmp_path / "card.png"
+    Image.new("RGBA", (40, 20), (255, 0, 0, 255)).save(picture)
+    report = _json_out(["--project", srp, "asset", "import", "--paths", str(picture)])
+    assert report["added"] == ["card.png"]
+    layer = _json_out(["--project", srp, "layer", "add", "--asset-path", "card.png", "--start", "0"])
+    assert layer["start"] == 0
+    layer = _json_out(["--project", srp, "layer", "place", "--asset-path", "card.png", "--anchor", "bottom_right",
+                       "--margin", "10"])
+    assert (layer["x"], layer["y"]) == (350, 210)
+    camera = _json_out(["--project", srp, "camera", "set-pose", "--location", "0", "-10", "50", "--aim", "0", "10",
+                         "0"])
+    assert camera["mode"] == "free"
+    out = tmp_path / "sheet.png"
+    data = _json_out(["--project", srp, "render", "contact-sheet", "--frames", "0", "10", "--width", "40",
+                      "--height", "24", "--out", str(out)])
+    assert data["frames"] == [0, 10] and Image.open(out).size == (80, 24)
+    assert _json_error(["--project", srp, "layer", "order", "--asset-path", "card.png"], 2)["code"] == \
+        "INVALID_ARGUMENT"
+    info = _json_out(["--project", srp, "project", "info"])
+    assert info["layers"] == ["card.png"], "the --project target saved the changes"
+
+
+def test_session_stop_refused_when_unsaved(tmp_path):
+    try:
+        code, out, err = _cli("session", "start", "--name", "dirty")
+        assert code == 0, err
+        picture = tmp_path / "card.png"
+        Image.new("RGBA", (8, 8), (255, 0, 0, 255)).save(picture)
+        assert _json_out(["--session", "dirty", "asset", "import", "--paths", str(picture)])["added"] == ["card.png"]
+        code, out, err = _cli("session", "stop", "dirty")
+        assert code == 5 and json.loads(err)["code"] == "UNSAVED_CHANGES"
+        assert [each["name"] for each in _json_out(["session", "list"])["instances"]] == ["dirty"]
+        _json_out(["--session", "dirty", "project", "save", str(tmp_path / "dirty.srp")])
+        code, out, err = _cli("session", "stop", "dirty")
+        assert code == 0, err
+    finally:
+        _cli("session", "stop", "--all", "--discard-changes", "--kill")
     assert _json_out(["session", "list"])["instances"] == []

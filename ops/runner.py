@@ -12,8 +12,10 @@ import traceback
 import pydantic
 
 from controller import CANCELLED, FAILED, ControllerError
+from ops.registry import Pending
 
 POLL = 0.1      # seconds between two looks at a running job
+PENDING_POLL = 1 / 60   # seconds between two looks at a Pending result (about a frame of the window)
 
 
 def error_json(error):
@@ -68,16 +70,29 @@ async def follow_job(controller, job_id, timeout=None, progress=None):
 async def invoke(registry, name, arguments, controller, submit, progress=None):
     """Runs the operation name (domain.verb or the tool name) with JSON arguments: its result (JSON-able or Image).
 
-    A long operation returns a job: it is followed to its end unless arguments has wait=False."""
+    A long operation returns a job: it is followed to its end unless arguments has wait=False. A Pending result is
+    waited for here, its done() polled on the owner thread."""
     op = registry.get(name)
     kwargs = op.validate(arguments)
     result = await on_owner(submit, op.function, controller, **kwargs)
+    if isinstance(result, Pending):
+        result = await wait_pending(result, submit)
     if op.long and isinstance(result, dict) and "id" in result and kwargs.get("wait", True):
         result = await follow_job(controller, result["id"], kwargs.get("timeout"), progress)
     return result
 
 
+async def wait_pending(pending, submit):
+    """The result of a Pending, its done() polled on the owner thread without holding it."""
+    deadline = None if pending.timeout is None else time.monotonic() + pending.timeout
+    while not await on_owner(submit, pending.done):
+        if deadline is not None and time.monotonic() >= deadline:
+            return await on_owner(submit, pending.result, True)
+        await asyncio.sleep(PENDING_POLL)
+    return await on_owner(submit, pending.result, False)
+
+
 async def read_resource(registry, uri, controller, submit):
-    """The document of a resource, built on the owner thread."""
-    resource = registry.resource(uri)
-    return resource, await on_owner(submit, resource.function, controller)
+    """(resource, document) of a URI, the document built on the owner thread."""
+    resource, parts = registry.match(uri)
+    return resource, await on_owner(submit, resource.function, controller, **parts)

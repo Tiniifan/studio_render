@@ -1,0 +1,28 @@
+# How studio_render draws: StudioRender
+
+How a mesh of a Level-5 archive becomes pixels: render defaults, combiners, lighting and LUTs, ATR render state, shaders, PICA200 vertex programs, and the engines.
+
+The 3DS draws with the PICA200 GPU: a fixed fragment pipeline (texture combiners, fragment lighting with lookup tables) and programmable vertex shaders. studio_render reproduces it with **StudioRender**, the renderer of studio_eleven (`studio_eleven/rendering/studio_render/`, shared with its Blender addon), on OpenGL through moderngl (`renderer.py`). The GLSL comes from StudioRender unchanged; `renderer.py` only does buffers, textures, uniforms and the GL state. Reading this is not needed to use studio_render: it explains what you see and why an archive may draw differently with another engine.
+
+## The pipeline of one mesh
+
+`renderer.MaterialBinding` decides, for each mesh of an archive, everything it is drawn with:
+
+1. **Render program**: the mesh names a render program by hash. When the archive has its own library of render programs (combiner + vertex program inside the archive), that one is used. Otherwise the engine's **render defaults** (`rendering/render_defaults.py`, the `render_defaults/` folder of the installed engine) give the program of that hash, or the engine's default one. A render default ties a **combiner**, an ATR, LUTs, a vertex program, whether the fragment is lit, whether it is skinned.
+2. **Combiner** (`combiner.py`, the `.cmb` format): the stages of the PICA200 texture combiner (up to 6: sources = textures, vertex color, fragment lighting, constant, previous stage; operands; combine functions; scale; buffer), turned into a GLSL fragment program by `combiner.build_program` (ported from the shipped `gls/FRG000.frag` emulation).
+3. **Lighting** (`lighting.py`, `.lut`): the fragment lighting of the 3DS: up to 8 lights, the material colors, and the lookup tables D0, D1, FR, RB, RG, RR sampled by NH, VH, NV, LN, SP or CP (256 entries with deltas). Materials without lighting data take the engine's default lighting material (`game_material.py`); the scene ambient comes from the engine (`engines.get_scene_ambient`). `player_set_display(lighting=false)` turns it off.
+4. **Render state** (`state.py`, `.atr`): blend factors and equations, depth test and write, alpha test, face culling, color mask. studio_render applies the blend of the ATR exactly (separate RGB and alpha), which Blender could not.
+5. **Shaders** (`shaders.py`): the vertex and fragment GLSL sources (from the shipped `gls/VTX*.vert` / `FRG*.frag`), with the combiner program inserted; outlines are drawn by a second pass (`player_set_display(outlines=...)`).
+6. **Vertex programs** (`vertex_binary.py`, `.shdc`): a PICA200 vertex shader of the archive (a DVLE) translated to GLSL instruction by instruction (registers v0-v15, c0-c95, outputs to the fragment stage). Meshes are deformed by their armature on the CPU (`animation.py`), so bones are the identity there.
+
+Textures are sRGB: the shader works on the stored values and writes display values, blended in display space like the 3DS. Mipmaps follow StudioRender's atlas layout.
+
+## Engines
+
+An **engine** is the render data of one game, installed from a zip bundled in `studio_eleven/rendering/games/` into a folder of that name: `engine.json`, `render_defaults/`, `combiners/`, `atr/`, `luts/`, `gls/`, `vertex_programs.json`. The same archive can look different with another engine because its render program hashes resolve to other render defaults. `engine_list` gives their state and versions; `engine_updates` / `engine_update` follow a newer bundled zip. The data of installed engines are read only for studio_render (shared by every project, replaced at each update).
+
+The **composite engine** `IE4+IE5` (Inazuma Eleven GO Extended) draws each archive with the first of its two engines that knows every render program of that archive (`eleven.drawing_engine`), so IE4 and IE5 archives can share one scene.
+
+## Renders without a window
+
+`render_frame`, `render_contact_sheet`, `asset_thumbnail` and `render_export_mp4` draw in an OpenGL context of their own (`offscreen.py`), with the same pipeline as the window, from a copy of the camera: they never move the user's view. `antialias` (MSAA) is on for them; `main.py --screenshot` draws without it.

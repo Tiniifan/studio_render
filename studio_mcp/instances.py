@@ -15,6 +15,11 @@ import os
 import sys
 import time
 
+# Windows: replacing a file another process has open fails (PermissionError), and opening a file being replaced can
+# fail the same way. The console reads these files while a server writes them: both sides try again a moment.
+RETRIES = 40
+RETRY_DELAY = 0.05
+
 from version import VERSION
 
 WINDOW = "window"
@@ -72,7 +77,14 @@ def write_instance(kind, name, http, project=None, started=None):
     temporary = path + ".tmp"
     with open(temporary, "w", encoding="utf-8") as stream:
         json.dump(data, stream, indent=2)
-    os.replace(temporary, path)
+    for attempt in range(RETRIES):
+        try:
+            os.replace(temporary, path)
+            break
+        except PermissionError:
+            if attempt == RETRIES - 1:
+                raise
+            time.sleep(RETRY_DELAY)
     return data
 
 
@@ -86,11 +98,17 @@ def remove_instance(pid=None):
 
 def read_instance(path):
     """The data of an instance file, or None when it cannot be read."""
-    try:
-        with open(path, encoding="utf-8") as stream:
-            data = json.load(stream)
-    except (OSError, ValueError):
-        return None
+    data = None
+    for attempt in range(RETRIES):
+        try:
+            with open(path, encoding="utf-8") as stream:
+                data = json.load(stream)
+            break
+        except PermissionError:
+            # Being replaced by its server (Windows)
+            time.sleep(RETRY_DELAY)
+        except (OSError, ValueError):
+            return None
     return data if isinstance(data, dict) and data.get("url") and data.get("token") else None
 
 

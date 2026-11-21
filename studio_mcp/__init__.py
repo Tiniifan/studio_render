@@ -104,7 +104,9 @@ def serve_session(name, project=None, engine=None, install_engine=False, port=0,
             return None
 
         http = HttpServer(build_server(controller, owner.submit), port, on_shutdown=on_shutdown).start()
-        started = write_instance(SESSION, name, http, controller.project.path)["started"]
+        # Written once here: the console that started the session reads it as soon as it exists
+        written = write_instance(SESSION, name, http, controller.project.path)
+        started = written["started"]
 
         def update(*_):
             write_instance(SESSION, name, http, controller.project.path, started)
@@ -112,7 +114,7 @@ def serve_session(name, project=None, engine=None, install_engine=False, port=0,
         controller.project_changed.connect(update)
         controller.saved.connect(update)
         if ready is not None:
-            ready(dict(write_instance(SESSION, name, http, controller.project.path, started)))
+            ready(dict(written))
         stopping.wait()
     finally:
         remove_instance()

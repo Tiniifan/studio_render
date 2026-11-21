@@ -1,18 +1,28 @@
-"""Operations on the assets of the project."""
+"""Operations on the assets of the project: the files imported (archives, pictures, scripts), custom objects, texts."""
+import base64
+import binascii
 from typing import Literal
 
-from controller import StudioController
-from ops.registry import operation
+from controller import ControllerError, StudioController
+from ops.registry import Image, operation, resource
 
 AssetKind = Literal["model", "skeleton", "animation", "camera", "light", "image", "other", "squirrel", "package",
                     "custom", "text"]
 
 
+def decode(data_base64, name="data_base64"):
+    """The bytes of a base64 text, or INVALID_ARGUMENT."""
+    try:
+        return base64.b64decode(data_base64, validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise ControllerError("INVALID_ARGUMENT", f"{name} is not base64: {error}", parameter=name)
+
+
 @operation("asset.list")
 def asset_list(ctl: StudioController, kind: AssetKind | None = None, recursive: bool = True) -> dict:
     """The assets of the project in project order, with their summary: path (the stable id the other operations
-    take, e.g. "whs0001.pck/whs0001_aa1.xc"), uid, kind, parent, visible, lock, role, error, children, animation
-    bound, whether it is in the timeline, and what can be done to it (remove, replace, rename).
+    take, e.g. "whs0001.pck/whs0001_aa1.xc"), uid, kind, parent, visible, lock (set by a template), role, error,
+    children, animation bound, whether it is in the timeline, and what can be done to it (remove, replace, rename).
 
     Args:
         kind: only the assets of this kind.
@@ -20,3 +30,152 @@ def asset_list(ctl: StudioController, kind: AssetKind | None = None, recursive: 
     """
     assets = ctl.asset_list(kind, recursive)
     return {"count": len(assets), "assets": assets}
+
+
+@operation("asset.get")
+def asset_get(ctl: StudioController, path: str) -> dict:
+    """One asset in detail: its summary (see asset_list) plus its size in bytes, the custom objects using it, the
+    files of its archive, and for a model its meshes (with their material), bone count, materials, textures, embedded
+    animations and cameras; the text and font of a text, the size of a picture. Errors: ASSET_NOT_FOUND.
+
+    Args:
+        path: path of the asset (see asset_list), or its name.
+    """
+    return ctl.asset_get(path)
+
+
+@operation("asset.import", mutates=True)
+def asset_import(ctl: StudioController, paths: list[str] | None = None, name: str | None = None,
+                 data_base64: str | None = None) -> dict:
+    """Imports files into the project: Level-5 archives (.xc, .xv, .xk, .xa, .pck packages...), pictures (.png, .jpg)
+    and Squirrel scripts (.nut, .nutb). Give paths, or one file as name + data_base64. Reading big archives takes
+    seconds. A package links its animations to its models by itself.
+
+    In a template project, only the files of its rules are taken, and a file of a rule takes the place of the one
+    already there. Returns what happened to each file: added (asset paths), replaced [{old, new}], not_taken (refused
+    by the template, with accepted: what it takes), refused (scripts turned off in preferences), failed (unreadable,
+    not supported). It never raises for a single bad file.
+
+    Args:
+        paths: absolute paths of the files to import.
+        name: file name of the data (its extension decides how it is read), with data_base64.
+        data_base64: the content of one file in base64, with name.
+    """
+    if (paths is None) == (data_base64 is None):
+        raise ControllerError("INVALID_ARGUMENT", "Give either paths, or name and data_base64.")
+    if paths is not None:
+        if not paths:
+            raise ControllerError("INVALID_ARGUMENT", "paths is empty.")
+        return ctl.import_files(paths)
+    if not name:
+        raise ControllerError("INVALID_ARGUMENT", "name is required with data_base64 (its extension tells the kind).")
+    return ctl.import_bytes(name, decode(data_base64))
+
+
+@operation("asset.remove", mutates=True)
+def asset_remove(ctl: StudioController, path: str) -> dict:
+    """Removes an asset from the project (a package with its archives; its layer and bindings go with it).
+    Errors: ASSET_NOT_FOUND, LOCKED_ASSET (a template needs it).
+
+    Args:
+        path: path of the asset (see asset_list).
+    """
+    return ctl.remove_asset(path)
+
+
+@operation("asset.replace", mutates=True)
+def asset_replace(ctl: StudioController, path: str, source_path: str | None = None, data_base64: str | None = None,
+                  name: str | None = None) -> dict:
+    """Another file takes the place of an asset (same kind: an archive for an archive...). The links that still make
+    sense (custom objects, animation, layer, role) are kept, the others are listed in lost. Give source_path, or
+    data_base64 (+ name). Returns {asset: summary, lost, warning}.
+
+    Errors: ASSET_NOT_FOUND, LOCKED_ASSET, REPLACE_REFUSED (another kind, or the template refuses it), UNSUPPORTED_FILE,
+    READ_FAILED, SCRIPTS_DISABLED, REPLACE_FAILED.
+
+    Args:
+        path: path of the asset to replace.
+        source_path: absolute path of the new file.
+        data_base64: the content of the new file in base64.
+        name: file name of data_base64 (the name of the asset by default).
+    """
+    if (source_path is None) == (data_base64 is None):
+        raise ControllerError("INVALID_ARGUMENT", "Give either source_path or data_base64.")
+    if source_path is not None:
+        return ctl.replace_asset(path, source_path=source_path)
+    return ctl.replace_asset(path, data=decode(data_base64), name=name)
+
+
+@operation("asset.rename", mutates=True)
+def asset_rename(ctl: StudioController, path: str, new_name: str) -> dict:
+    """Renames a top level asset (its extension stays what it is); returns its summary. The other assets and the
+    bindings follow. Errors: ASSET_NOT_FOUND, LOCKED_ASSET (a template needs its name), INVALID_NAME (empty, taken,
+    bad characters).
+
+    Args:
+        path: path of the asset.
+        new_name: the new file name, with its extension ("cp0008a.xc").
+    """
+    return ctl.rename_asset(path, new_name)
+
+
+@operation("asset.set_visible", mutates=True)
+def asset_set_visible(ctl: StudioController, path: str, visible: bool) -> dict:
+    """Shows or hides an asset in the scene (saved with the project); returns its summary.
+
+    Args:
+        path: path of the asset.
+        visible: true draws it.
+    """
+    return ctl.set_visible(path, visible)
+
+
+@operation("asset.set_reference_script", mutates=True)
+def asset_set_reference_script(ctl: StudioController, path: str) -> dict:
+    """The Squirrel script the scene follows (camera cuts, objects hidden or shown, success / failure splits), among
+    the scripts of the project; returns project_info. Errors: NOT_A_SCRIPT.
+
+    Args:
+        path: path of a Squirrel script asset (.nut or .nutb) of the top level.
+    """
+    return ctl.set_reference_script(path)
+
+
+@operation("asset.export", mutates=False)
+def asset_export(ctl: StudioController, path: str, dest: str, overwrite: bool = False) -> dict:
+    """Writes the file of an asset as the project would save it (a package packed again, a script compiled when it is
+    a .nutb) to dest; returns {path, size}. Errors: NOT_EXPORTABLE (a custom object), FILE_EXISTS, EXPORT_FAILED.
+
+    Args:
+        path: path of the asset.
+        dest: absolute path of the file to write, or of an existing folder (the asset's name is used).
+        overwrite: replace an existing file.
+    """
+    return ctl.export_asset(path, dest, overwrite=overwrite)
+
+
+@operation("asset.thumbnail")
+def asset_thumbnail(ctl: StudioController, path: str, refresh: bool = False) -> Image:
+    """The card of an asset as a 250x150 PNG: the render of a model or a custom object (at its busiest frame), the
+    picture of an image or a text. Errors: NO_THUMBNAIL (animations, cameras, scripts...), RENDER_FAILED.
+
+    Args:
+        path: path of the asset.
+        refresh: draw it again (after a change of the engine...) instead of the one kept.
+    """
+    asset = ctl.find(path)
+    data = ctl.asset_thumbnail(path, refresh)
+    return Image(data, info={"asset": asset.path, "kind": asset.kind})
+
+
+@resource("studio-render://assets", "assets")
+def assets_resource(ctl: StudioController) -> dict:
+    """Every asset of the project with its summary (as asset_list, recursive)."""
+    assets = ctl.asset_list()
+    return {"count": len(assets), "assets": assets}
+
+
+@resource("studio-render://assets/{path}", "asset")
+def asset_resource(ctl: StudioController, path: str) -> dict:
+    """One asset in detail (as asset_get): studio-render://assets/whs0001.pck/whs0001_aa1.xc."""
+    return ctl.asset_get(path)

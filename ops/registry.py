@@ -25,7 +25,14 @@ long=True: the operation starts a controller job and returns its JSON (job.to_js
 the job to its end (progress notifications in MCP), unless the call passes wait=False; a timeout parameter, when the
 operation has one, bounds the wait (seconds).
 
-Resources (@resource) are read-only documents at a URI, built the same way from the controller.
+A result that is reached later (player.play until a frame, in the window's real time) is a Pending: the caller waits
+for it without holding the owner thread (runner.py), then returns its result.
+
+Resources (@resource) are read-only documents at a URI, built the same way from the controller. A URI with {name}
+parts is a template (studio-render://assets/{path}): the function takes them as keyword arguments, and a {name}
+matches anything up to the end ("/" included).
+
+Prompts (@prompt) are guided recipes for the agent: a function (**string arguments) -> the text of the message.
 """
 import inspect
 import re
@@ -45,6 +52,26 @@ class Image:
         self.data = data
         self.mime_type = mime_type
         self.info = info or {}
+
+
+class Pending:
+    """A result not reached yet: done() and result(timed_out) run on the owner thread; the caller polls done() until
+    it is true or timeout seconds passed, then returns result(timed_out)."""
+
+    def __init__(self, done, result, timeout=None):
+        self.done = done
+        self.result = result
+        self.timeout = timeout
+
+    def wait(self, sleep=None):
+        """Waits on the calling thread (the owner, when nothing else must run on it meanwhile): the result."""
+        import time
+        deadline = None if self.timeout is None else time.monotonic() + self.timeout
+        while not self.done():
+            if deadline is not None and time.monotonic() >= deadline:
+                return self.result(True)
+            (sleep or time.sleep)(0.02)
+        return self.result(False)
 
 
 def parse_docstring(text):
@@ -175,8 +202,10 @@ class Operation:
         return {param.name: getattr(instance, param.name) for param in self.params}
 
     def call(self, controller, arguments=None):
-        """Validates the arguments and runs the operation on the calling thread (the owner of the controller)."""
-        return self.function(controller, **self.validate(arguments))
+        """Validates the arguments and runs the operation on the calling thread (the owner of the controller); a
+        Pending result is waited for here."""
+        result = self.function(controller, **self.validate(arguments))
+        return result.wait() if isinstance(result, Pending) else result
 
     def to_json(self):
         """What a console or a catalog shows of the operation."""
@@ -193,7 +222,7 @@ class Operation:
 
 
 class Resource:
-    """A read-only document at a URI: function(controller) -> dict / list (JSON) or str (text)."""
+    """A read-only document at a URI: function(controller, **template parts) -> dict / list (JSON) or str (text)."""
 
     def __init__(self, uri, name, function, mime_type="application/json"):
         self.uri = uri
@@ -201,9 +230,62 @@ class Resource:
         self.function = function
         self.mime_type = mime_type
         self.description, _ = parse_docstring(function.__doc__)
+        self.parts = re.findall(r"\{(\w+)\}", uri)
+        self.pattern = None
+        if self.parts:
+            pieces = re.split(r"\{\w+\}", uri)
+            regex = re.escape(pieces[0])
+            for part, piece in zip(self.parts, pieces[1:]):
+                regex += f"(?P<{part}>.+)" + re.escape(piece)
+            self.pattern = re.compile(regex + "$")
+
+    @property
+    def template(self):
+        return self.pattern is not None
+
+    def match(self, uri):
+        """The template parts of a URI ({} for the URI of a plain resource), None when it is not one of this resource."""
+        if self.pattern is None:
+            return {} if uri == self.uri else None
+        match = self.pattern.match(uri)
+        if match is None:
+            return None
+        from urllib.parse import unquote
+        return {name: unquote(value) for name, value in match.groupdict().items()}
 
     def to_json(self):
-        return {"uri": self.uri, "name": self.name, "mime_type": self.mime_type, "description": self.description}
+        data = {"uri": self.uri, "name": self.name, "mime_type": self.mime_type, "description": self.description}
+        if self.template:
+            data["template"] = True
+        return data
+
+
+class Prompt:
+    """A guided recipe: function(**arguments) -> the text of a user message. Its arguments are strings, documented in
+    the Args section of its docstring (an argument with a default is optional)."""
+
+    def __init__(self, name, function):
+        self.name = name
+        self.function = function
+        self.description, helps = parse_docstring(function.__doc__)
+        self.arguments = []
+        for parameter in inspect.signature(function).parameters.values():
+            self.arguments.append({"name": parameter.name, "description": helps.get(parameter.name, ""),
+                                   "required": parameter.default is inspect.Parameter.empty})
+
+    def render(self, arguments=None):
+        """The text of the message, or INVALID_ARGUMENT (an unknown or missing argument)."""
+        arguments = dict(arguments or {})
+        unknown = sorted(set(arguments) - {argument["name"] for argument in self.arguments})
+        missing = [argument["name"] for argument in self.arguments
+                   if argument["required"] and argument["name"] not in arguments]
+        if unknown or missing:
+            raise ControllerError("INVALID_ARGUMENT", f"Prompt {self.name}: unknown {unknown}, missing {missing}.",
+                                  prompt=self.name, unknown=unknown, missing=missing)
+        return self.function(**arguments)
+
+    def to_json(self):
+        return {"name": self.name, "description": self.description, "arguments": self.arguments}
 
 
 class Registry:
@@ -212,6 +294,7 @@ class Registry:
     def __init__(self):
         self.operations = {}
         self.resources = {}
+        self.prompts = {}
 
     def add(self, op):
         if op.name in self.operations:
@@ -232,7 +315,21 @@ class Registry:
         other = Registry()
         other.operations = dict(self.operations)
         other.resources = dict(self.resources)
+        other.prompts = dict(self.prompts)
         return other
+
+    def add_prompt(self, prompt):
+        if prompt.name in self.prompts:
+            raise ValueError(f"The prompt {prompt.name} is declared twice")
+        self.prompts[prompt.name] = prompt
+        return prompt
+
+    def prompt(self, name):
+        prompt = self.prompts.get(name)
+        if prompt is None:
+            raise ControllerError("UNKNOWN_PROMPT", f"There is no prompt {name}.", name=name,
+                                  prompts=sorted(self.prompts))
+        return prompt
 
     def get(self, name):
         """The operation of a name (domain.verb) or of a tool name (domain_verb), or UNKNOWN_OPERATION."""
@@ -244,10 +341,19 @@ class Registry:
         return op
 
     def resource(self, uri):
+        """The resource of a URI (a plain one, or the template it matches), or UNKNOWN_RESOURCE."""
+        return self.match(uri)[0]
+
+    def match(self, uri):
+        """(resource, template parts) of a URI, or UNKNOWN_RESOURCE; a plain resource wins over a template."""
         resource = self.resources.get(uri)
-        if resource is None:
-            raise ControllerError("UNKNOWN_RESOURCE", f"There is no resource {uri}.", uri=uri)
-        return resource
+        if resource is not None and not resource.template:
+            return resource, {}
+        for resource in self.resources.values():
+            parts = resource.match(uri) if resource.template else None
+            if parts is not None:
+                return resource, parts
+        raise ControllerError("UNKNOWN_RESOURCE", f"There is no resource {uri}.", uri=uri)
 
     def list(self):
         """The operations sorted by name."""
@@ -256,7 +362,8 @@ class Registry:
     def catalog(self):
         """Every operation and resource as JSON (the console's help --json)."""
         return {"operations": [op.to_json() for op in self.list()],
-                "resources": [self.resources[uri].to_json() for uri in sorted(self.resources)]}
+                "resources": [self.resources[uri].to_json() for uri in sorted(self.resources)],
+                "prompts": [self.prompts[name].to_json() for name in sorted(self.prompts)]}
 
 
 REGISTRY = Registry()
@@ -274,5 +381,13 @@ def resource(uri, name, mime_type="application/json", registry=None):
     """Declares a function (controller) -> document as the resource at uri."""
     def declare(function):
         (registry or REGISTRY).add_resource(Resource(uri, name, function, mime_type))
+        return function
+    return declare
+
+
+def prompt(name, registry=None):
+    """Declares a function (**string arguments) -> message text as the prompt name."""
+    def declare(function):
+        (registry or REGISTRY).add_prompt(Prompt(name, function))
         return function
     return declare

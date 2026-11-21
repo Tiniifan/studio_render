@@ -8,6 +8,8 @@ owner thread of the controller through submit (ops/runner.py). Two transports:
   page of another origin is refused. The url and the token are written to the instance file of the process
   (instances.py) for the console and the clients.
 
+Resources with {name} parts are listed as resource templates; the prompts of the registry are MCP prompts.
+
 Results: a dict goes as structured content and as JSON text, a list or a number as {"result": ...}, a string as
 text, an Image as image content (with its info as JSON text). A ControllerError, or any error, is a tool error whose
 text and structured content are {code, message, details}.
@@ -41,7 +43,9 @@ with pictures and texts to make previews (of special techniques...) exported as 
 Start by calling docs_read("guide"): it explains the vocabulary (project, asset, package, custom object, layer, \
 engine...), the workflow and the conventions (30 fps frames, 400x240 3DS screen). Assets are designated by their \
 path (asset_list). Long operations (installing an engine, exporting) run as jobs: job_status, job_wait, job_cancel. \
-Errors come as {code, message, details}. Check your work with render_frame, which returns an image."""
+Errors come as {code, message, details}. Check your work with render_frame or render_contact_sheet, which return \
+images. docs_read("operations") is the reference of every operation; the resources (studio-render://project, \
+://assets, ://timeline, ://player, ://camera, ://engines) give the state."""
 
 
 def tool_of(op):
@@ -103,7 +107,29 @@ def build_server(controller, submit, registry=None, instructions=INSTRUCTIONS):
         return types.ListResourcesResult(resources=[
             types.Resource(uri=resource.uri, name=resource.name, description=resource.description,
                            mime_type=resource.mime_type)
-            for resource in registry.resources.values()])
+            for resource in registry.resources.values() if not resource.template])
+
+    async def list_resource_templates(ctx, params):
+        return types.ListResourceTemplatesResult(resource_templates=[
+            types.ResourceTemplate(uri_template=resource.uri, name=resource.name, description=resource.description,
+                                   mime_type=resource.mime_type)
+            for resource in registry.resources.values() if resource.template])
+
+    async def list_prompts(ctx, params):
+        return types.ListPromptsResult(prompts=[
+            types.Prompt(name=item.name, description=item.description,
+                         arguments=[types.PromptArgument(**argument) for argument in item.arguments])
+            for item in (registry.prompts[name] for name in sorted(registry.prompts))])
+
+    async def get_prompt(ctx, params):
+        try:
+            item = registry.prompt(params.name)
+            text = item.render(params.arguments or {})
+        except Exception as error:
+            data = ops.error_json(error)
+            raise MCPError(types.INVALID_PARAMS, data["message"], data)
+        return types.GetPromptResult(description=item.description.splitlines()[0], messages=[
+            types.PromptMessage(role="user", content=types.TextContent(type="text", text=text))])
 
     async def read_resource(ctx, params):
         uri = str(params.uri)
@@ -119,7 +145,8 @@ def build_server(controller, submit, registry=None, instructions=INSTRUCTIONS):
 
     return Server(NAME, version=VERSION, title="studio_render", instructions=instructions,
                   on_list_tools=list_tools, on_call_tool=call_tool,
-                  on_list_resources=list_resources, on_read_resource=read_resource)
+                  on_list_resources=list_resources, on_list_resource_templates=list_resource_templates,
+                  on_read_resource=read_resource, on_list_prompts=list_prompts, on_get_prompt=get_prompt)
 
 
 async def run_stdio(server):

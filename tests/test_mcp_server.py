@@ -218,3 +218,51 @@ def test_port_taken(http_server):
     http, _, _ = http_server
     with pytest.raises(OSError):
         HttpServer(http.server, port=http.port).start()
+
+
+def test_http_resources_prompts_and_editing(http_server):
+    """The resource templates, the prompts, and a few editing tools through the SDK client."""
+    http, controller, _ = http_server
+    picture = base64.b64encode(_png_bytes()).decode("ascii")
+
+    async def session():
+        async with _client(http) as client:
+            templates = {item.uri_template for item in (await client.list_resource_templates()).resource_templates}
+            assert templates == {"studio-render://assets/{path}", "studio-render://docs/{topic}"}
+            plain = {item.uri for item in (await client.list_resources()).resources}
+            assert {"studio-render://assets", "studio-render://timeline", "studio-render://camera",
+                    "studio-render://engines", "studio-render://guide"} <= plain and not plain & templates
+            document = await client.read_resource("studio-render://docs/rendering")
+            assert document.contents[0].mime_type == "text/markdown"
+            assert document.contents[0].text.startswith("# How studio_render draws")
+
+            prompts = {item.name: item for item in (await client.list_prompts()).prompts}
+            assert set(prompts) == {"make_technique_preview", "retime_layers"}
+            assert [a.name for a in prompts["make_technique_preview"].arguments if a.required] == ["archives"]
+            message = await client.get_prompt("make_technique_preview", {"archives": "C:/a.xc"})
+            assert message.messages[0].role == "user" and "C:/a.xc" in message.messages[0].content.text
+            with pytest.raises(Exception):
+                await client.get_prompt("make_technique_preview", {})
+
+            result = await client.call_tool("asset_import", {"name": "card.png", "data_base64": picture})
+            assert result.structured_content["added"] == ["card.png"]
+            result = await client.call_tool("layer_add", {"asset_path": "card.png", "start": 0, "duration": 20})
+            assert result.structured_content["duration"] == 20
+            result = await client.call_tool("layer_place", {"asset_path": "card.png", "anchor": "top_left"})
+            assert (result.structured_content["x"], result.structured_content["y"]) == (0, 0)
+            document = await client.read_resource("studio-render://assets/card.png")
+            assert json.loads(document.contents[0].text)["in_timeline"] is True
+            result = await client.call_tool("player_play", {"until_frame": 10})
+            assert result.structured_content["frame"] == 10 and result.structured_content["reached"]
+            result = await client.call_tool("render_contact_sheet", {"frames": [0, 5], "width": 40, "height": 24})
+            assert _png(result).size == (80, 24) and result.structured_content["frames"] == [0, 5]
+            result = await client.call_tool("asset_thumbnail", {"path": "card.png"})
+            assert _png(result).size == (250, 150)
+
+    _run(session())
+
+
+def _png_bytes():
+    stream = io.BytesIO()
+    Image.new("RGBA", (40, 20), (255, 0, 0, 255)).save(stream, "PNG")
+    return stream.getvalue()

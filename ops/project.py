@@ -1,13 +1,29 @@
-"""Operations on the project: what it is, open, save."""
+"""Operations on the project: what it is, new, open, save, close."""
 from controller import StudioController
 from ops.registry import operation, resource
 
 
 @operation("project.info")
 def project_info(ctl: StudioController) -> dict:
-    """The project open: name, .srp path (null when never saved), engine and its state, unsaved changes, template,
-    top level assets, custom object bindings, timeline layers, frame count (30 fps) and number of game cameras."""
+    """The project open: name, .srp path (null when never saved), engine and its state, unsaved changes, template
+    (with the files it accepts), reference script, top level assets, custom object bindings, timeline layers, frame
+    count (30 fps) and number of game cameras."""
     return ctl.project_info()
+
+
+@operation("project.new", mutates=True)
+def project_new(ctl: StudioController, engine: str | None = None, discard_changes: bool = False) -> dict:
+    """Replaces the project with an empty untitled one and returns project_info. The player goes back to frame 0 and
+    the game camera.
+
+    Errors: UNSAVED_CHANGES (the current project has changes: save it, or pass discard_changes), ENGINE_UNKNOWN.
+
+    Args:
+        engine: engine id of the new project (IE4, IE5, IE6, IE4+IE5, PL5, ..., see engine_list); the engine of the
+            current project by default. It is not installed here: see engine_set / engine_install.
+        discard_changes: drop the unsaved changes of the current project instead of refusing.
+    """
+    return ctl.new_project(engine, discard_changes=discard_changes)
 
 
 @operation("project.open", mutates=True)
@@ -37,6 +53,19 @@ def project_save(ctl: StudioController, path: str | None = None, overwrite: bool
         overwrite: replace an existing file other than the project's own.
     """
     return ctl.save_project(path, overwrite=overwrite)
+
+
+@operation("project.close", mutates=True)
+def project_close(ctl: StudioController, discard_changes: bool = False) -> dict:
+    """Closes the project: an empty untitled project with the same engine takes its place (as project_new). Returns
+    project_info.
+
+    Errors: UNSAVED_CHANGES (save first, or pass discard_changes).
+
+    Args:
+        discard_changes: drop the unsaved changes instead of refusing.
+    """
+    return ctl.close_project(discard_changes=discard_changes)
 
 
 @resource("studio-render://project", "project")

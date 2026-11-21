@@ -257,6 +257,7 @@ ANCHORS = {
     "bottom_left": (0.0, 1.0), "bottom": (0.5, 1.0), "bottom_right": (1.0, 1.0),
 }
 EXPORT_SIZE = (800, 480)
+CONTACT_SHEET_MAX = 64
 COLOR = re.compile(r"#?[0-9a-fA-F]{6}")
 
 
@@ -470,6 +471,10 @@ class StudioController:
         self._set_project(Project(engine or self.project.engine_id))
         return self.project_info()
 
+    def close_project(self, discard_changes=False):
+        """Closes the project: an empty untitled project takes its place, with the same engine."""
+        return self.new_project(discard_changes=discard_changes)
+
     def open_project(self, path, discard_changes=False, install_engine=False):
         """Opens a .srp. Its engine is checked first: a project is not read with an engine that is not installed
         (ENGINE_NOT_INSTALLED, or installed first with install_engine). An official template opens untitled."""
@@ -519,6 +524,44 @@ class StudioController:
         self.saved.emit(path)
         self.toast.emit(f"{bold(os.path.basename(path))} saved")
         return self.project_info()
+
+    # Preferences (studio_render.ini)
+
+    def preferences_get(self):
+        """The settings an agent may read and change (see preferences_set)."""
+        prefs = self.preferences
+        return {
+            "engine": prefs.engine or None,
+            "home_project": prefs.home_project or None,
+            "home_enabled": prefs.home_enabled,
+            "squirrel": prefs.squirrel,
+            "screenshot": prefs.screenshot,
+        }
+
+    def preferences_set(self, key, value):
+        """Changes one setting, kept in the .ini: engine (the default engine, installed when needed: see
+        set_default_engine), home_project (a .srp path, or empty), home_enabled, squirrel (bools), screenshot ("file" or
+        "clipboard")."""
+        prefs = self.preferences
+        if key == "engine":
+            self.set_default_engine(str(value or ""))
+        elif key == "home_project":
+            path = str(value or "").strip()
+            if path and not os.path.isfile(path):
+                raise ControllerError("FILE_NOT_FOUND", f"{path} does not exist.", path=path)
+            prefs.home_project = os.path.abspath(path) if path else ""
+        elif key in ("home_enabled", "squirrel"):
+            if not isinstance(value, bool):
+                raise ControllerError("INVALID_ARGUMENT", f"{key} is true or false.", key=key)
+            setattr(prefs, key, value)
+        elif key == "screenshot":
+            if value not in ("file", "clipboard"):
+                raise ControllerError("INVALID_ARGUMENT", 'screenshot is "file" or "clipboard".', key=key)
+            prefs.screenshot = value
+        else:
+            raise ControllerError("INVALID_ARGUMENT", f"There is no setting {key}.", key=key,
+                                  keys=list(self.preferences_get()))
+        return self.preferences_get()
 
     # Engines
 
@@ -576,6 +619,7 @@ class StudioController:
 
     def ignore_update(self, engine_id):
         """The update of an engine is not proposed again until studio_render starts again."""
+        self._known_engine(engine_id)
         eleven.game_manager().ignore_update(engine_id)
 
     def _engine_installed(self, engine_ids):
@@ -899,6 +943,32 @@ class StudioController:
             traceback.print_exc()
             raise ControllerError("EXPORT_FAILED", f"{asset.name} could not be written to {dest}: {error}", path=dest)
         return {"path": os.path.abspath(dest), "size": len(data)}
+
+    def asset_thumbnail(self, path, refresh=False):
+        """PNG bytes of the card of an asset (250x150): the render of a model or a custom object, the picture of an
+        image or a text. Rendered (and kept) when the asset has none yet or refresh is true; NO_THUMBNAIL when nothing
+        is drawn (an animation, a camera, a script...)."""
+        asset = self.find(path)
+        if refresh or not asset.thumbnail:
+            if asset.image is not None:
+                asset.thumbnail = images.thumbnail(asset.image)
+            elif asset.kind == assets_module.CUSTOM or asset.model is not None:
+                import offscreen as offscreen_module
+                if asset.kind == assets_module.CUSTOM:
+                    models = [member.model for member in asset.members if member.model is not None]
+                else:
+                    models = asset.model
+                try:
+                    asset.thumbnail = offscreen_module.thumbnail(self.offscreen(), models, self.project.engine_id) \
+                        if models else None
+                except Exception as error:
+                    traceback.print_exc()
+                    raise ControllerError("RENDER_FAILED", f"The thumbnail of {asset.name} could not be drawn: {error}",
+                                          path=asset.path)
+        if not asset.thumbnail:
+            raise ControllerError("NO_THUMBNAIL", f"{asset.name} has no thumbnail: nothing of it is drawn.",
+                                  path=asset.path, kind=asset.kind)
+        return asset.thumbnail
 
     def apply_command_line(self, objects=(), animations=()):
         """The --object NAME=A,B,C and --animate TARGET=ANIMATION of the command line, on the assets imported."""
@@ -1436,6 +1506,54 @@ class StudioController:
         stream = io.BytesIO()
         Image.fromarray(pixels).save(stream, "PNG")
         return stream.getvalue()
+
+    def render_contact_sheet(self, frames=None, step=None, columns=4, width=400, height=240, camera="current",
+                             layers=True, labels=True):
+        """Several frames drawn as render_frame draws them, in a grid of columns (left to right, then top to bottom):
+        the frames given, or every step frames from 0 to the last frame (8 frames spread over the scene when neither is
+        given). width, height: the size of one frame; labels: the frame number in the top left corner of each one.
+
+        Returns (PNG bytes, the frames drawn)."""
+        from PIL import Image, ImageDraw
+        last = self.player.last_frame
+        if frames is not None and step is not None:
+            raise ControllerError("INVALID_ARGUMENT", "Give either frames or step.")
+        if frames is not None:
+            frames = [int(max(0, min(last, int(number(frame, "frames"))))) for frame in frames]
+        elif step is not None:
+            step = int(number(step, "step"))
+            if step < 1:
+                raise ControllerError("INVALID_ARGUMENT", "The step is at least 1 frame.")
+            frames = list(range(0, last + 1, step))
+        else:
+            count = min(8, last + 1)
+            frames = sorted({int(round(index * last / max(1, count - 1))) for index in range(count)})
+        if not frames:
+            raise ControllerError("INVALID_ARGUMENT", "No frame to draw.")
+        if len(frames) > CONTACT_SHEET_MAX:
+            raise ControllerError("INVALID_ARGUMENT", f"At most {CONTACT_SHEET_MAX} frames ({len(frames)} asked): "
+                                                      "give a larger step.", count=len(frames))
+        columns = int(number(columns, "columns"))
+        if columns < 1:
+            raise ControllerError("INVALID_ARGUMENT", "There is at least 1 column.")
+        width, height = self._render_size(width, height)
+        columns = min(columns, len(frames))
+        rows = (len(frames) + columns - 1) // columns
+        if columns * width > 8192 or rows * height > 8192:
+            raise ControllerError("INVALID_ARGUMENT", "The sheet would be larger than 8192 pixels: draw smaller frames.")
+        sheet = Image.new("RGB", (columns * width, rows * height), (0, 0, 0))
+        draw = ImageDraw.Draw(sheet)
+        for index, frame in enumerate(frames):
+            pixels = self.render_pixels(frame, width, height, camera, layers)
+            x, y = (index % columns) * width, (index // columns) * height
+            sheet.paste(Image.fromarray(pixels), (x, y))
+            if labels:
+                box = draw.textbbox((x + 4, y + 2), str(frame))
+                draw.rectangle((box[0] - 2, box[1] - 1, box[2] + 2, box[3] + 1), fill=(0, 0, 0))
+                draw.text((x + 4, y + 2), str(frame), fill=(255, 255, 255))
+        stream = io.BytesIO()
+        sheet.save(stream, "PNG")
+        return stream.getvalue(), frames
 
     def export_mp4(self, path, wait=True, overwrite=True, width=EXPORT_SIZE[0], height=EXPORT_SIZE[1],
                    camera="current", layers=True, progress=None):

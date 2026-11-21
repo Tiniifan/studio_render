@@ -1,14 +1,18 @@
-"""The operation registry (registry.py), how a caller runs an operation (runner.py), and the operations by domain.
+"""The operation registry (registry.py), how a caller runs an operation (runner.py), the operations by domain and the
+prompts (prompts.py).
 
-Importing the package declares every operation in REGISTRY. To add one, write a function in the module of its domain
-(a new domain: a new module, listed in DOMAINS); see registry.py for the conventions.
+Importing the package declares every operation, resource and prompt in REGISTRY. To add an operation, write a function
+in the module of its domain (a new domain: a new module, listed in MODULES); see registry.py for the conventions.
 """
 import importlib
 
-from ops.registry import REGISTRY, Image, Operation, Registry, Resource, operation, resource
+from ops.registry import (REGISTRY, Image, Operation, Pending, Prompt, Registry, Resource, operation, prompt,
+                          resource)
 from ops.runner import direct_submit, error_json, follow_job, invoke, read_resource
 
-DOMAINS = ("project", "asset", "player", "render", "engine", "job", "docs")
+# template.py also holds role.set
+MODULES = ("project", "preferences", "engine", "asset", "text", "timeline", "layer", "custom", "animation", "template",
+           "script", "camera", "player", "render", "job", "docs", "prompts")
 
-for _domain in DOMAINS:
-    importlib.import_module(f"ops.{_domain}")
+for _module in MODULES:
+    importlib.import_module(f"ops.{_module}")

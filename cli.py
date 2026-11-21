@@ -1230,7 +1230,7 @@ def run_file(console, ns):
 # mcp
 
 def build_proxy(upstream):
-    """A low level MCP server that forwards tools, resources and progress to the client upstream."""
+    """A low level MCP server that forwards tools, resources, prompts and progress to the client upstream."""
     import mcp_types
     from mcp.server.lowlevel import Server
 
@@ -1252,13 +1252,23 @@ def build_proxy(upstream):
     async def list_resources(ctx, params):
         return await upstream.list_resources(cursor=params.cursor if params else None)
 
+    async def list_resource_templates(ctx, params):
+        return await upstream.list_resource_templates(cursor=params.cursor if params else None)
+
     async def read_resource(ctx, params):
         return await upstream.read_resource(str(params.uri))
+
+    async def list_prompts(ctx, params):
+        return await upstream.list_prompts(cursor=params.cursor if params else None)
+
+    async def get_prompt(ctx, params):
+        return await upstream.get_prompt(params.name, params.arguments)
 
     info = upstream.server_info
     return Server(NAME, version=getattr(info, "version", "") or "", title="studio_render",
                   instructions=upstream.instructions, on_list_tools=list_tools, on_call_tool=call_tool,
-                  on_list_resources=list_resources, on_read_resource=read_resource)
+                  on_list_resources=list_resources, on_list_resource_templates=list_resource_templates,
+                  on_read_resource=read_resource, on_list_prompts=list_prompts, on_get_prompt=get_prompt)
 
 
 async def proxy(instance):
