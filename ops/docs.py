@@ -1,5 +1,7 @@
-"""The documents for the agent: the .md files of studio_mcp/docs, and "operations", generated from the registry when it
-is read (it never goes stale)."""
+"""The documents for the agent: the .md files of studio_mcp/docs; "operations" and "editing", generated when they are
+read (from the registry and from the docstrings of the editing library: they never go stale); and the notes on the
+formats of studio_eleven, "formats/<name>", read where studio_eleven's sources are when they are there (they are
+private: never copied into studio_render)."""
 import os
 import re
 
@@ -8,16 +10,34 @@ from ops.registry import REGISTRY, operation, resource, type_name
 
 FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "studio_mcp", "docs")
 GENERATED = {"operations": "Every operation (MCP tool and console command) with its parameters, the resources and the "
-                           "prompts, generated from the registry."}
-ORDER = ("guide", "operations", "console", "rendering")
+                           "prompts, generated from the registry.",
+             "editing": "Editing the files of an archive with archive_edit: the guide, examples and the API reference "
+                        "of the editing library."}
+ORDER = ("guide", "operations", "editing", "console", "rendering")
+
+
+def formats_folder():
+    """The folder of studio_eleven's format notes (.docs/formats), or None: STUDIO_ELEVEN_DOCS, else next to the
+    studio_eleven that eleven.py loads (STUDIO_ELEVEN), else in the studio_collection repository next to studio_render."""
+    import eleven
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    candidates = [os.environ.get("STUDIO_ELEVEN_DOCS"), os.path.join(eleven.location(), ".docs", "formats"),
+                  os.path.join(os.path.dirname(root), "studio_collection", "studio_eleven", ".docs", "formats")]
+    return next((path for path in candidates if path and os.path.isdir(path)), None)
 
 
 def topics():
-    """{topic: path (None for a generated one)} of the documents: the .md files of studio_mcp/docs and GENERATED."""
+    """{topic: path (None for a generated one)} of the documents: the .md files of studio_mcp/docs, GENERATED, and the
+    format notes as formats/<name> when their folder is found."""
     found = {name: None for name in GENERATED}
     if os.path.isdir(FOLDER):
         found.update({name[:-3]: os.path.join(FOLDER, name) for name in os.listdir(FOLDER) if name.endswith(".md")})
-    ranked = sorted(found, key=lambda topic: (ORDER.index(topic) if topic in ORDER else len(ORDER), topic))
+    notes = formats_folder()
+    if notes:
+        found.update({"formats/" + name[:-3].lower(): os.path.join(notes, name) for name in os.listdir(notes)
+                      if name.endswith(".md")})
+    ranked = sorted(found, key=lambda topic: (ORDER.index(topic) if topic in ORDER else len(ORDER),
+                                              topic.startswith("formats/"), topic))
     return {topic: found[topic] for topic in ranked}
 
 
@@ -83,6 +103,9 @@ def read(topic):
         raise ControllerError("DOC_NOT_FOUND", f"There is no document {topic}.", topic=topic, topics=list(found))
     if topic == "operations":
         return operations_markdown()
+    if topic == "editing":
+        from edit import reference
+        return reference.markdown()
     with open(found[topic], encoding="utf-8") as stream:
         return stream.read()
 
@@ -97,7 +120,9 @@ def docs_list(ctl: StudioController) -> dict:
 @operation("docs.read", standalone=True)
 def docs_read(ctl: StudioController, topic: str = "guide") -> str:
     """A document about studio_render, in Markdown: guide (start here: vocabulary, coordinates, workflows, errors),
-    operations (every operation and its parameters), console, rendering. Errors: DOC_NOT_FOUND.
+    operations (every operation and its parameters), editing (archive_edit and the editing library), console,
+    rendering, and formats/<name> (notes on a Level-5 format: formats/xmpr, formats/atr...; only where studio_eleven's
+    notes are installed). Errors: DOC_NOT_FOUND.
 
     Args:
         topic: name of the document (see docs_list).

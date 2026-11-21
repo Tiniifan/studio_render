@@ -12,7 +12,7 @@ from ops.runner import direct_submit, error_json, follow_job, invoke, read_resou
 
 # template.py also holds role.set
 MODULES = ("project", "preferences", "engine", "asset", "text", "timeline", "layer", "custom", "animation", "template",
-           "script", "camera", "player", "render", "job", "docs", "prompts")
+           "script", "camera", "player", "render", "job", "archive", "docs", "prompts")
 
 for _module in MODULES:
     importlib.import_module(f"ops.{_module}")

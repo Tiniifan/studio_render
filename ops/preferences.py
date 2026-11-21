@@ -4,14 +4,18 @@ from typing import Literal
 from controller import StudioController
 from ops.registry import operation
 
-PreferenceKey = Literal["engine", "home_project", "home_enabled", "squirrel", "screenshot"]
+PreferenceKey = Literal["engine", "home_project", "home_enabled", "squirrel", "screenshot", "allow_scripts",
+                        "compression", "best_pixel_format"]
 
 
 @operation("preferences.get", standalone=True)
 def preferences_get(ctl: StudioController) -> dict:
     """The settings: engine (the default engine of a new project, null until chosen), home_project (the .srp the
     window opens at start, null for none), home_enabled (whether it does), squirrel (Squirrel scripts can be imported
-    and edited), screenshot (where the window's screenshot goes: "file" or "clipboard")."""
+    and edited), screenshot (where the window's screenshot goes: "file" or "clipboard"), allow_scripts (archive_edit
+    may run Python scripts), and the export options of the files an edit writes: compression (BEST, NONE, LZ10,
+    HUFFMAN_4, HUFFMAN_8, RLE; BEST keeps the smallest method for each block) and best_pixel_format (a texture is
+    written in the lightest pixel format that keeps it instead of its own)."""
     return ctl.preferences_get()
 
 
@@ -25,7 +29,8 @@ def preferences_set(ctl: StudioController, key: PreferenceKey, value: str | bool
 
     Args:
         key: the setting (see preferences_get).
-        value: engine: an engine id; home_project: an absolute .srp path, or null / "" for none; home_enabled and
-            squirrel: true or false; screenshot: "file" or "clipboard".
+        value: engine: an engine id; home_project: an absolute .srp path, or null / "" for none; home_enabled,
+            squirrel, allow_scripts and best_pixel_format: true or false; compression: BEST, NONE, LZ10,
+            HUFFMAN_4, HUFFMAN_8 or RLE; screenshot: "file" or "clipboard".
     """
     return ctl.preferences_set(key, value)

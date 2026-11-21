@@ -1,0 +1,123 @@
+# Editing archives
+
+`archive_edit(asset_path, script)` (console: `archive edit ASSET --script-file edit.py`) runs a Python script on the
+files of an archive asset of the project: a model (`.xc`), an animation or camera archive (`.xc`, `.xv`), or an archive
+inside a package (`whs0001.pck/whs0001_ef1.xc`). In the script:
+
+* `archive`: the archive opened as a transaction (`ArchiveEdit`, on a copy of its files);
+* `np`: numpy; `edit`: the editing library (this reference).
+
+Decode a file (`archive.mesh(0)`, `archive.texture("name")`, `archive.material("name")`, `archive.animation(0)`,
+`archive.camera(0)`...), change the object, then **save it** (`archive.save_mesh(mesh)`, or `archive.save(obj)`): an
+object that is not saved changes nothing. `print` what you want to read back, briefly. Every file can also be read and
+replaced as bytes (`archive.raw(name)`, `archive.set_raw(name, data)`).
+
+After the script, `validate` re-reads every changed file with studio_eleven's readers, reads the whole archive with
+studio_render's reader and runs the addon's checks. With no error and `commit` true, the archive is packed again and
+takes the place of the asset under the same name: the window redraws it, its bindings, custom objects, lock and role
+stay, it is saved with the project. `asset_undo(path)` takes the last edit back, `asset_restore_original(path)` all of
+them. `commit=false` is a dry run: the script and the validation run, nothing changes. `render=true` returns an image
+of a frame after the change.
+
+Each file is written by the writer the addon uses at export (`xmpr.write`, `imgc.write`, `atr.write_atr`...), fed the
+way the addon feeds it from a Blender scene: the files are those an export would give, not byte copies. Files that are
+not saved stay byte for byte.
+
+**Export options** (the addon's): `compression`, the compression of every block written and of the archive packed
+again (`BEST` keeps the smallest Level-5 method for each block, or `NONE`, `LZ10`, `HUFFMAN_4`, `HUFFMAN_8`, `RLE`),
+and `best_pixel_format`, a saved texture takes the lightest pixel format that keeps the picture instead of its own
+(an explicit `pixel_format` wins). Their defaults are the preferences of the same names (`preferences_get` /
+`preferences_set`, `BEST` and true); `archive_edit(..., compression=, best_pixel_format=)` and `texture_set` override
+them for one call, a script can change `archive.compression` / `archive.best_pixel_format` between saves or pass
+`archive.save_texture(texture, best_pixel_format=False, compression="LZ10")`. Each entry of `changed` says the
+compression (and the pixel format of a texture) a file was written with.
+
+Before touching a format, its notes may be served as `formats/<name>` topics (docs_list): what is confirmed, what is a
+guess.
+
+## What can be edited
+
+| Files | Read | Written by | Notes |
+|---|---|---|---|
+| `.prm` meshes | `archive.mesh` → `Mesh` | `xmpr.write` | Vertices renumbered in face order and identical ones merged, zero-area triangles whose corners are the same vertex dropped, strips rebuilt; texspace recomputed when positions change; base transparency kept |
+| `.xi` textures | `archive.texture` → `Texture` (RGBA, top row first) | `imgc.write` | Same pixel format, another one, or `"best"`; the size may change (multiple of 8, ≤ 1024); the sampler (RES.bin) is read only; ETC1 / ETC1A4 are lossy: writing a texture again moves some pixels a little |
+| `.atr` / `.mtr` materials | `archive.material` → `Material` | `atr.write_atr`, `mtr.write_mtr` | Render state dict, lighting `mtr.Material`; texture slots read only |
+| `NNN.cmb`, `NNN.lut`, `SHDnnn.shdc` | `combiner`, `lut`, `shader` | `cmb.write_cmb`, `lut.write_lut`, `shdc.write_shdc` | The render library of the archive (not the engine's) |
+| `.sil` outlines | `archive.outline` | `xcsl.write` | Other slots take the engine constants, as an export does; some files use combiner sources the reader does not know: bytes only |
+| `.txp`, `.cmn` | `texproj`, `prop` | `txp.write`, `cmn.write` | |
+| `.mtn2/.imm2/.mtm2` | `archive.animation` → `Animation` | `AnimationManager.Save` | V1 and V2; `.mtn3/.imm3/.mtm3` (V3) read only |
+| `.mtninf/.imminf/.mtminf` | `archive.split` | `minf.write_minf1` | |
+| `.cmr2` / `.cmr`, `CMR.bin` | `archive.camera`, `camera_order` | `xcma.write` (V1 / V2), `xcmt.write` | |
+| `.mbn` bones | `archive.bones()` (dicts) | none | Read only: studio_eleven writes them from Blender's bones |
+| `RES.bin` | `archive.res` | none | Names and hashes, render library; read only |
+| anything | `raw` | `set_raw`, `add`, `remove`, `rename` | Bytes |
+
+Structural changes (a new, removed or renamed mesh, material, texture, bone, animation, camera) need RES.bin and the
+numbering of the files rewritten: not supported yet. Files can be added or removed as bytes, validate warns when
+RES.bin does not number them.
+
+## Examples
+
+Move the vertices of a mesh up and scale it:
+
+```python
+mesh = archive.mesh(0)                  # or archive.mesh("b000002_10.003") / archive.mesh("000.prm")
+mesh.positions[:, 1] += 2.0
+mesh.positions *= 1.2
+archive.save_mesh(mesh)
+print(mesh.summary()["bounds"])
+```
+
+Delete the triangles above y = 0 (both copies: every triangle of an outlined mesh is stored twice, the second one
+reversed for the outline):
+
+```python
+mesh = archive.mesh(0)
+centers = mesh.positions[mesh.triangles].mean(axis=1)
+mesh.delete_triangles(centers[:, 1] > 0)
+archive.save_mesh(mesh)
+print(mesh.triangle_count, "triangles left")
+```
+
+Recolor a texture (shift it to red, keep its alpha), written in the lightest pixel format that keeps it:
+
+```python
+texture = archive.texture(0)
+rgb = texture.rgba[..., :3].astype(np.float32)
+gray = rgb.mean(axis=2)
+texture.rgba[..., 0] = np.clip(gray * 1.5, 0, 255).astype(np.uint8)
+texture.rgba[..., 1] = (gray * 0.3).astype(np.uint8)
+texture.rgba[..., 2] = (gray * 0.3).astype(np.uint8)
+archive.save_texture(texture, "best")
+print(texture.summary())
+```
+
+Make a material additive (glow) and draw it without writing depth:
+
+```python
+material = archive.material(archive.mesh(0).material)
+state = material.atr                    # None when the archive has no .atr for it
+state["blend"] = True
+state["blend_rgb_equation"] = 0x8006    # ADD (edit.atr_constants() names every value)
+state["blend_rgb_source"] = 0x0302      # SRC_ALPHA
+state["blend_rgb_destination"] = 0x0001 # ONE
+state["depth_write"] = False
+archive.save_material(material)
+print(material.resolved())
+```
+
+Start an animation 10 frames later and lengthen it, and its splits:
+
+```python
+animation = archive.animation(0)
+animation.shift(10)
+animation.frame_count += 10
+archive.save_animation(animation)
+for split in archive.splits():
+    split.start, split.end = split.start + 10, split.end + 10
+    archive.save_split(split)
+print(animation.summary())
+```
+
+Read only, without a script: `archive_summary`, `archive_list_files`, `archive_read_file` (summary, json, base64, png),
+`mesh_summary`, `texture_get`; `texture_set` paints a texture from a PNG.

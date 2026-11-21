@@ -7,6 +7,9 @@ import sys
 FOLDER = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 PATH = os.path.join(FOLDER, "studio_render.ini")
 
+# The compressions of the addon's preferences (edit.common.COMPRESSIONS)
+COMPRESSIONS = ("BEST", "NONE", "LZ10", "HUFFMAN_4", "HUFFMAN_8", "RLE")
+
 SCREENSHOT_FILE = "file"
 SCREENSHOT_CLIPBOARD = "clipboard"
 
@@ -18,6 +21,9 @@ DEFAULTS = {
     ("home", "path"): "",
     ("home", "enabled"): True,
     ("engine", "default"): "",          # chosen at the first start, empty until then
+    ("mcp", "allow_scripts"): True,     # archive_edit runs the Python scripts of the agents
+    ("edit", "compression"): "BEST",    # the export options of the addon, for the files the edits write
+    ("edit", "best_pixel_format"): True,
 }
 
 
@@ -122,3 +128,31 @@ class Preferences:
     @home_enabled.setter
     def home_enabled(self, value):
         self._set("home", "enabled", bool(value))
+
+    @property
+    def allow_scripts(self):
+        """archive_edit may run the Python scripts of the agents (Options > MCP server > Allow scripts)."""
+        return self._get("mcp", "allow_scripts")
+
+    @allow_scripts.setter
+    def allow_scripts(self, value):
+        self._set("mcp", "allow_scripts", bool(value))
+
+    @property
+    def compression(self):
+        """Compression of the files the edits write: BEST, NONE, LZ10, HUFFMAN_4, HUFFMAN_8 or RLE (the addon's)."""
+        value = self._get("edit", "compression")
+        return value if value in COMPRESSIONS else "BEST"
+
+    @compression.setter
+    def compression(self, value):
+        self._set("edit", "compression", value)
+
+    @property
+    def best_pixel_format(self):
+        """A texture an edit writes takes the lightest pixel format that keeps it (the addon's "best pixel format")."""
+        return self._get("edit", "best_pixel_format")
+
+    @best_pixel_format.setter
+    def best_pixel_format(self, value):
+        self._set("edit", "best_pixel_format", bool(value))

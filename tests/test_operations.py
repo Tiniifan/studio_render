@@ -86,7 +86,13 @@ def test_project_operations(controller, tmp_path):
 
 def test_preferences(controller, tmp_path):
     prefs = call(controller, "preferences.get")
-    assert set(prefs) == {"engine", "home_project", "home_enabled", "squirrel", "screenshot"}
+    assert set(prefs) == {"engine", "home_project", "home_enabled", "squirrel", "screenshot", "allow_scripts",
+                          "compression", "best_pixel_format"}
+    assert prefs["allow_scripts"] is True and prefs["compression"] == "BEST" and prefs["best_pixel_format"] is True
+    assert call(controller, "preferences.set", key="compression", value="LZ10")["compression"] == "LZ10"
+    refused(controller, "preferences.set", "INVALID_ARGUMENT", key="compression", value="ZIP")
+    assert call(controller, "preferences.set", key="best_pixel_format", value=False)["best_pixel_format"] is False
+    assert call(controller, "preferences.set", key="allow_scripts", value=False)["allow_scripts"] is False
     assert call(controller, "preferences.set", key="home_enabled", value=False)["home_enabled"] is False
     assert call(controller, "preferences.set", key="screenshot", value="clipboard")["screenshot"] == "clipboard"
     refused(controller, "preferences.set", "INVALID_ARGUMENT", key="squirrel", value="yes")
@@ -98,8 +104,10 @@ def test_preferences(controller, tmp_path):
 
 def test_docs(controller):
     topics = {item["topic"]: item["summary"] for item in call(controller, "docs.list")["topics"]}
-    assert list(topics)[:4] == ["guide", "operations", "console", "rendering"]
+    assert list(topics)[:5] == ["guide", "operations", "editing", "console", "rendering"]
     assert all(topics.values())
+    editing = call(controller, "docs.read", topic="editing")
+    assert "### ArchiveEdit" in editing and "save_mesh(mesh)" in editing
     reference = call(controller, "docs.read", topic="operations")
     for op in ops.REGISTRY.list():
         assert f"### {op.tool_name}" in reference
@@ -344,6 +352,43 @@ def test_camera_player_and_renders(scene, tmp_path):
     refused(controller, "render.export_mp4", "FILE_EXISTS", path=video, overwrite=False)
 
 
+def test_archive_editing(scene, tmp_path):
+    controller, (model_path, animation_path, camera_path) = scene
+    listing = call(controller, "archive.list_files", asset_path=model_path)
+    assert any(item["format"] == "mesh" and item["writable"] for item in listing["files"])
+    assert call(controller, "archive.summary", asset_path=model_path)["meshes"]
+    assert call(controller, "archive.read_file", asset_path=model_path, file="000.prm")["decoded"]["vertices"]
+    assert _image(call(controller, "archive.read_file", asset_path=model_path, file="000.xi", format="png")).size
+    refused(controller, "archive.read_file", "FILE_NOT_FOUND", asset_path=model_path, file="none.bin")
+    meshes = call(controller, "mesh.summary", asset_path=model_path)["meshes"]
+    assert call(controller, "mesh.summary", asset_path=model_path, mesh="0")["name"] == meshes[0]["name"]
+
+    script = "mesh = archive.mesh(0)\nmesh.positions[:, 1] += 1.0\narchive.save_mesh(mesh)\nprint('moved')"
+    result = call(controller, "archive.edit", asset_path=model_path, script=script)
+    assert result["committed"] and result["stdout"].strip() == "moved"
+    script_file = tmp_path / "edit.py"
+    script_file.write_text(script, encoding="utf-8")
+    rendered = call(controller, "archive.edit", asset_path=model_path, script_file=str(script_file), render=True,
+                    width=64, height=40)
+    assert _image(rendered).size == (64, 40) and rendered.info["undo_depth"] == 2
+    refused(controller, "archive.edit", "INVALID_ARGUMENT", asset_path=model_path)
+    refused(controller, "archive.edit", "SCRIPT_ERROR", asset_path=model_path, script="1/0")
+    picture = controller.import_bytes("red.png", _png())["added"][0]
+    refused(controller, "archive.edit", "NOT_AN_ARCHIVE", asset_path=picture, script="pass")
+    assert call(controller, "asset.undo", path=model_path)["undo_depth"] == 1
+    assert call(controller, "asset.restore_original", path=model_path)["original"]
+
+    texture = _image(call(controller, "texture.get", asset_path=model_path))
+    stream = io.BytesIO()
+    texture.convert("RGBA").transpose(Image.FLIP_LEFT_RIGHT).save(stream, "PNG")
+    painted = call(controller, "texture.set", asset_path=model_path, data_base64=_b64(stream.getvalue()),
+                   best_pixel_format=False, compression="LZ10")
+    assert painted["changed"][0]["compression"] == "LZ10" and painted["changed"][0]["pixel_format"]
+    assert painted["committed"] and painted["changed"][0]["file"].endswith(".xi")
+    refused(controller, "texture.set", "INVALID_ARGUMENT", asset_path=model_path)
+    refused(controller, "asset.undo", "NOTHING_TO_UNDO", path=animation_path)
+
+
 # Resources and prompts
 
 def test_resources(controller):
@@ -365,7 +410,10 @@ def test_resources(controller):
 
 
 def test_prompts():
-    assert set(ops.REGISTRY.prompts) == {"make_technique_preview", "retime_layers"}
+    assert set(ops.REGISTRY.prompts) == {"make_technique_preview", "retime_layers", "edit_mesh_geometry",
+                                         "debug_material"}
+    assert "archive_edit" in ops.REGISTRY.prompt("edit_mesh_geometry").render({"asset": "a.xc", "change": "up"})
+    assert "mesh_summary" in ops.REGISTRY.prompt("debug_material").render({"asset": "a.xc"})
     text = ops.REGISTRY.prompt("make_technique_preview").render(
         {"archives": "C:/a.xc; C:/b.xv", "engine": "IE5", "text": "Ocean Birth", "output": "C:/o.mp4"})
     assert "'C:/a.xc', 'C:/b.xv'" in text and "IE5" in text and "Ocean Birth" in text and "render_export_mp4" in text

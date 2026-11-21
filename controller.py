@@ -1,5 +1,6 @@
 """What the window does to a project, without the window: open, save, import, replace, rename, remove, engines, the
-player and its camera, the layers of the timeline, texts, custom objects, scripts, and renders without a window.
+player and its camera, the layers of the timeline, texts, custom objects, scripts, the files of the archives (edited
+through the editing library, edit/, with an undo per asset), and renders without a window.
 
 StudioController holds the Project and changes it through methods with explicit parameters: where the window asks
 the user (save the changes? install the engine?), a parameter says it (discard_changes, install_engine...), and a
@@ -271,6 +272,41 @@ def plain(text):
     return html.unescape(re.sub(r"<[^>]+>", "", text.replace("<br>", "\n")))
 
 
+# What archive_edit returns of the prints of a script
+STDOUT_LIMIT = 20000
+
+
+def _cut(text, limit=STDOUT_LIMIT):
+    return text if len(text) <= limit else text[:limit] + f"\n... ({len(text) - limit} more characters)"
+
+
+def _key(value):
+    """A file, name or index of the editing library: "3" is the index 3."""
+    return int(value) if isinstance(value, str) and value.isdigit() else value
+
+
+def jsonable(value):
+    """A decoded value as JSON: numpy arrays and tuples as lists, bytes as hex, int keys as 0x1234ABCD, objects with
+    to_dict() as their dict."""
+    import numpy
+    if isinstance(value, dict):
+        return {(f"0x{key:08X}" if isinstance(key, int) else str(getattr(key, "name", key))): jsonable(item)
+                for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [jsonable(item) for item in value]
+    if isinstance(value, numpy.ndarray):
+        return value.tolist()
+    if isinstance(value, numpy.generic):
+        return value.item()
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).hex()
+    if hasattr(value, "to_dict"):
+        return jsonable(value.to_dict())
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
+
+
 def _model_assets(asset):
     """The asset and its archives that have a model: their thumbnails are rendered."""
     return [each for each in [asset] + asset.children if each.kind == assets_module.MODEL and each.model is not None]
@@ -311,6 +347,7 @@ class StudioController:
         self.outlines = True                # how the player draws: outlines, fragment lighting
         self.lighting = True
         self._offscreen = None
+        self._edits = {}                    # {asset: {"original": bytes, "undo": [bytes]}} of the archives edited
         self.project = Project(engine or self.preferred_engine())
         self.project.success = self.success
         self.player = PlayerState(self, clock)
@@ -448,6 +485,7 @@ class StudioController:
 
     def _set_project(self, project):
         self.project = project
+        self._edits = {}
         project.success = self.success
         self._release_offscreen()
         self.player.reset()
@@ -536,12 +574,16 @@ class StudioController:
             "home_enabled": prefs.home_enabled,
             "squirrel": prefs.squirrel,
             "screenshot": prefs.screenshot,
+            "allow_scripts": prefs.allow_scripts,
+            "compression": prefs.compression,
+            "best_pixel_format": prefs.best_pixel_format,
         }
 
     def preferences_set(self, key, value):
         """Changes one setting, kept in the .ini: engine (the default engine, installed when needed: see
-        set_default_engine), home_project (a .srp path, or empty), home_enabled, squirrel (bools), screenshot ("file" or
-        "clipboard")."""
+        set_default_engine), home_project (a .srp path, or empty), home_enabled, squirrel, allow_scripts,
+        best_pixel_format (bools), screenshot ("file" or "clipboard"), compression (BEST, NONE, LZ10, HUFFMAN_4,
+        HUFFMAN_8, RLE)."""
         prefs = self.preferences
         if key == "engine":
             self.set_default_engine(str(value or ""))
@@ -550,7 +592,7 @@ class StudioController:
             if path and not os.path.isfile(path):
                 raise ControllerError("FILE_NOT_FOUND", f"{path} does not exist.", path=path)
             prefs.home_project = os.path.abspath(path) if path else ""
-        elif key in ("home_enabled", "squirrel"):
+        elif key in ("home_enabled", "squirrel", "allow_scripts", "best_pixel_format"):
             if not isinstance(value, bool):
                 raise ControllerError("INVALID_ARGUMENT", f"{key} is true or false.", key=key)
             setattr(prefs, key, value)
@@ -558,6 +600,11 @@ class StudioController:
             if value not in ("file", "clipboard"):
                 raise ControllerError("INVALID_ARGUMENT", 'screenshot is "file" or "clipboard".', key=key)
             prefs.screenshot = value
+        elif key == "compression":
+            from preferences import COMPRESSIONS
+            if value not in COMPRESSIONS:
+                raise ControllerError("INVALID_ARGUMENT", f"compression is one of {', '.join(COMPRESSIONS)}.", key=key)
+            prefs.compression = value
         else:
             raise ControllerError("INVALID_ARGUMENT", f"There is no setting {key}.", key=key,
                                   keys=list(self.preferences_get()))
@@ -875,25 +922,36 @@ class StudioController:
         error = project.check_replace(asset, name, data)
         if error:
             raise ControllerError("REPLACE_REFUSED", error, path=asset.path)
-        users = project.users_of(asset)
-        gone = [asset] + asset.children
-        self.read_archives(project_module.archives_to_read(name, data))
-        try:
-            new, lost = project.replace(asset, name, data,
-                                        source_path=os.path.abspath(source_path) if source_path is not None else None)
-            if new.kind == assets_module.SQUIRREL:
-                project.check_script(new)
-        except Exception as error:
-            traceback.print_exc()
-            raise ControllerError("REPLACE_FAILED", f"{asset.name} could not be replaced: {error}", path=asset.path)
-        thumbnails = _model_assets(new) + [custom for custom in users if custom in project.items]
-        self.assets_changed.emit(AssetsChange("replace", [new], gone, thumbnails, release=True, select=new))
-        self.toast.emit(f"{bold(asset.name)} replaced by {bold(new.name)}")
+        new, lost = self._replace(asset, name, data, os.path.abspath(source_path) if source_path is not None else None,
+                                  lambda new: f"{bold(asset.name)} replaced by {bold(new.name)}")
         return {
             "asset": self.asset_summary(new),
             "lost": lost,
             "warning": new.error if new.error and new.kind == assets_module.IMAGE else None,
         }
+
+    def _replace(self, asset, name, data, source_path, toast, keep_edits=False):
+        """Puts data in place of the asset (project.replace), then tells the window and toasts toast(new):
+        (new asset, lost links). The undo record of an edited archive follows it with keep_edits (an undo), else it
+        goes (another file took its place)."""
+        project = self.project
+        users = project.users_of(asset)
+        gone = [asset] + asset.children
+        self.read_archives(project_module.archives_to_read(name, data))
+        try:
+            new, lost = project.replace(asset, name, data, source_path=source_path)
+            if new.kind == assets_module.SQUIRREL:
+                project.check_script(new)
+        except Exception as error:
+            traceback.print_exc()
+            raise ControllerError("REPLACE_FAILED", f"{asset.name} could not be replaced: {error}", path=asset.path)
+        record = self._edits.pop(asset, None)
+        if record is not None and keep_edits:
+            self._edits[new] = record
+        thumbnails = _model_assets(new) + [custom for custom in users if custom in project.items]
+        self.assets_changed.emit(AssetsChange("replace", [new], gone, thumbnails, release=True, select=new))
+        self.toast.emit(toast(new))
+        return new, lost
 
     def rename_asset(self, path, name):
         asset = self.find(path)
@@ -1437,6 +1495,243 @@ class StudioController:
     def script_decompile(self, path, overwrite=False):
         """A .nut asset made from the script: its source text."""
         return self._convert_script(path, False, overwrite)
+
+    # Archive editing: the files of an archive asset read and changed through the editing library (edit/)
+
+    def _archive(self, path, write=False):
+        """(asset, bytes) of an archive asset; NOT_AN_ARCHIVE otherwise, LOCKED_ASSET for a write the template refuses."""
+        asset = self._get(path)
+        data = asset.packed() if asset.is_package else asset.data
+        if asset.kind == assets_module.CUSTOM or not isinstance(data, (bytes, bytearray)) \
+                or not assets_module.is_archive(data):
+            raise ControllerError("NOT_AN_ARCHIVE", f"{asset.name} is not a Level-5 archive.", path=asset.path,
+                                  kind=asset.kind)
+        if write and not self.project.can_replace(asset):
+            raise ControllerError("LOCKED_ASSET", f"{asset.name} cannot be changed: {self.project.lock_text(asset)}",
+                                  path=asset.path)
+        return asset, bytes(data)
+
+    def _open_archive(self, path, write=False, compression=None, best_pixel_format=None):
+        """(asset, edit.ArchiveEdit) with the export options of the preferences, or those given."""
+        import edit
+        asset, data = self._archive(path, write)
+        compression = compression or self.preferences.compression
+        if compression not in edit.COMPRESSIONS:
+            raise ControllerError("INVALID_ARGUMENT", f"compression is one of {', '.join(edit.COMPRESSIONS)}.",
+                                  parameter="compression")
+        best = self.preferences.best_pixel_format if best_pixel_format is None else bool(best_pixel_format)
+        try:
+            return asset, edit.ArchiveEdit(data, asset.name, self.project.engine_id, compression, best)
+        except Exception as error:
+            raise ControllerError("READ_FAILED", f"{asset.name} could not be opened: {error}", path=asset.path)
+
+    def archive_transaction(self, path, work, commit=True, render=False, frame=None, width=400, height=240,
+                            label="edited", compression=None, best_pixel_format=None):
+        """Runs work(archive) on an edit.ArchiveEdit of the asset, validates it and, when commit and something changed
+        without a validation error, puts the archive packed again in place of the asset (same name: the bindings,
+        custom objects, layer, lock and role stay) and keeps the bytes before for asset_undo.
+
+        Returns {asset, changed, validation, committed, undo_depth, result (what work returned)} and png (bytes of
+        render_frame) when render. VALIDATION_FAILED when commit is asked and validate finds errors; an EditError of
+        work is EDIT_FAILED. compression / best_pixel_format: the export options (the preferences by default); each
+        entry of changed says the compression (and pixel_format) a file was written with."""
+        import edit
+        asset, archive = self._open_archive(path, commit, compression, best_pixel_format)
+        try:
+            outcome = work(archive)
+        except edit.EditError as error:
+            raise ControllerError("EDIT_FAILED", str(error), path=asset.path)
+        return self._finish_edit(asset, archive, commit, render, frame, width, height, label, {"result": outcome})
+
+    def _finish_edit(self, asset, archive, commit, render, frame, width, height, label, extra):
+        import edit
+        changed = archive.changes()
+        validation = edit.validate(archive) if changed else {"errors": [], "warnings": []}
+        result = {"asset": asset.path, "changed": changed, "validation": validation, "committed": False,
+                  "compression": archive.compression, "best_pixel_format": archive.best_pixel_format}
+        result.update(extra)
+        if commit and changed:
+            if validation["errors"]:
+                raise ControllerError("VALIDATION_FAILED", f"{asset.name} was not changed: "
+                                      + "; ".join(validation["errors"][:5]), path=asset.path, **result)
+            before = asset.packed() if asset.is_package else bytes(asset.data)
+            record = self._edits.get(asset) or {"original": before, "undo": []}
+            new, lost = self._replace(asset, asset.name, archive.pack(), asset.source_path,
+                                      lambda new: f"{bold(new.name)} {label}")
+            record["undo"].append(before)
+            self._edits[new] = record
+            result.update(asset=new.path, committed=True, lost=lost)
+        elif commit:
+            result["note"] = "No file changed: a decoded object changes nothing until it is saved (archive.save(obj))."
+        record = self._edits.get(self.find(result["asset"], strict=True))
+        result["undo_depth"] = len(record["undo"]) if record else 0
+        if render:
+            try:
+                result["png"] = self.render_frame(frame, width, height)
+            except ControllerError as error:
+                result["render_error"] = error.message
+        return result
+
+    def archive_edit(self, path, script, commit=True, render=False, frame=None, width=400, height=240,
+                     compression=None, best_pixel_format=None):
+        """Runs a Python script on the archive of an asset: archive (edit.ArchiveEdit), np (numpy) and edit (the
+        editing library) are in its namespace, its prints are returned (stdout, cut to STDOUT_LIMIT characters). Then
+        archive_transaction: validate, and with commit, the archive takes the place of the asset (undoable).
+
+        SCRIPTS_DISABLED when the allow_scripts preference is off, SCRIPT_ERROR (details: error, traceback, stdout)
+        when the script raises, VALIDATION_FAILED, LOCKED_ASSET, NOT_AN_ARCHIVE. compression / best_pixel_format
+        override the preferences for this edit (archive.compression / archive.best_pixel_format in the script)."""
+        import contextlib
+        import numpy
+        import edit
+        if not self.preferences.allow_scripts:
+            raise ControllerError("SCRIPTS_DISABLED", "Scripts are turned off (preference allow_scripts, Options > "
+                                                      "MCP server > Allow scripts).")
+        if not isinstance(script, str) or not script.strip():
+            raise ControllerError("INVALID_ARGUMENT", "The script is empty.", parameter="script")
+        asset, archive = self._open_archive(path, commit, compression, best_pixel_format)
+        try:
+            code = compile(script, "<script>", "exec")
+        except SyntaxError as error:
+            raise ControllerError("SCRIPT_ERROR", f"The script does not compile: {error}", path=asset.path,
+                                  error=str(error), traceback=traceback.format_exception_only(error), stdout="")
+        output = io.StringIO()
+        namespace = {"archive": archive, "np": numpy, "edit": edit, "__name__": "__archive_edit__"}
+        try:
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                exec(code, namespace)
+        except (Exception, SystemExit) as error:
+            # The frames of the script and below, not this method's
+            lines = traceback.format_exception(type(error), error, error.__traceback__.tb_next)
+            raise ControllerError("SCRIPT_ERROR", f"The script failed: {type(error).__name__}: {error}",
+                                  path=asset.path, error=f"{type(error).__name__}: {error}",
+                                  traceback="".join(lines)[-6000:], stdout=_cut(output.getvalue()))
+        return self._finish_edit(asset, archive, commit, render, frame, width, height, "edited",
+                                 {"stdout": _cut(output.getvalue())})
+
+    def _record(self, path):
+        asset = self._get(path)
+        record = self._edits.get(asset)
+        if record is None:
+            raise ControllerError("NOTHING_TO_UNDO", f"{asset.name} was not edited since the project was opened.",
+                                  path=asset.path)
+        return asset, record
+
+    def asset_undo(self, path):
+        """Puts back the archive as it was before its last committed edit (archive_edit, texture_set...)."""
+        asset, record = self._record(path)
+        if not record["undo"]:
+            raise ControllerError("NOTHING_TO_UNDO", f"{asset.name} has no edit left to undo.", path=asset.path)
+        self._archive(path, write=True)
+        data = record["undo"].pop()
+        new, lost = self._replace(asset, asset.name, data, asset.source_path,
+                                  lambda new: f"{bold(new.name)}: edit undone", keep_edits=True)
+        return {"asset": self.asset_summary(new), "undo_depth": len(record["undo"]),
+                "original": data == record["original"], "lost": lost}
+
+    def asset_restore_original(self, path):
+        """Puts back the archive as it was before its first edit since the project was opened (undoable)."""
+        asset, record = self._record(path)
+        _, current = self._archive(path, write=True)
+        if current == record["original"]:
+            return {"asset": self.asset_summary(asset), "undo_depth": len(record["undo"]), "original": True,
+                    "lost": []}
+        record["undo"].append(current)
+        new, lost = self._replace(asset, asset.name, record["original"], asset.source_path,
+                                  lambda new: f"{bold(new.name)} restored", keep_edits=True)
+        return {"asset": self.asset_summary(new), "undo_depth": len(record["undo"]), "original": True, "lost": lost}
+
+    def archive_list_files(self, path):
+        import edit
+        asset, archive = self._open_archive(path)
+        files = edit.list_files(archive)
+        return {"asset": asset.path, "count": len(files), "files": files}
+
+    def archive_summary(self, path):
+        import edit
+        asset, archive = self._open_archive(path)
+        return dict(edit.summary(archive), asset=asset.path)
+
+    def archive_read_file(self, path, file, format="summary", max_items=200):
+        """A file of an archive: its decoded summary, its decoded content as JSON (arrays cut to max_items rows), its
+        bytes in base64, or a texture as PNG ({"png": bytes, ...})."""
+        import base64
+        import edit
+        asset, archive = self._open_archive(path)
+        if file not in archive.files:
+            raise ControllerError("FILE_NOT_FOUND", f"{asset.name} has no file {file}.", path=asset.path, file=file,
+                                  files=archive.names())
+        data = archive.raw(file)
+        base = {"asset": asset.path, "file": file, "size": len(data), "format": edit.file_format(file)}
+        if format == "base64":
+            return dict(base, data_base64=base64.b64encode(data).decode("ascii"))
+        try:
+            obj = archive.decode(file)
+            if format == "png":
+                if not isinstance(obj, edit.Texture):
+                    raise ControllerError("INVALID_ARGUMENT", f"{file} is not a texture: png is for .xi files.",
+                                          file=file)
+                return dict(base, png=obj.to_png(), **obj.summary())
+            if obj is None:
+                return dict(base, decoded=None, note="Kept as bytes by the library: read it with format base64.")
+            if isinstance(obj, dict):
+                return dict(base, decoded=obj)
+            if format == "json":
+                if isinstance(obj, edit.Mesh):
+                    decoded = obj.to_json(max_items)
+                elif isinstance(obj, edit.Animation):
+                    decoded = obj.to_json(archive.name_of)
+                elif isinstance(obj, edit.Res):
+                    decoded = {"tables": obj.tables, "render_library": obj.library}
+                else:
+                    decoded = obj.to_json()
+            else:
+                decoded = obj.summary()
+        except edit.EditError as error:
+            raise ControllerError("EDIT_FAILED", str(error), path=asset.path, file=file)
+        return dict(base, decoded=jsonable(decoded))
+
+    def texture_get(self, path, texture):
+        """(PNG bytes, summary) of a texture of an archive (by file, name or index)."""
+        import edit
+        asset, archive = self._open_archive(path)
+        try:
+            found = archive.texture(_key(texture))
+            return found.to_png(), dict(found.summary(), asset=asset.path)
+        except edit.EditError as error:
+            raise ControllerError("EDIT_FAILED", str(error), path=asset.path)
+
+    def texture_set(self, path, texture, png, pixel_format=None, commit=True, render=False, best_pixel_format=None,
+                    compression=None):
+        """Paints a texture of an archive with a picture (PNG bytes), written in pixel_format when given, else in the
+        best pixel format or its own (best_pixel_format, the preference by default); through archive_transaction
+        (validated, undoable)."""
+        def work(archive):
+            found = archive.texture(_key(texture))
+            try:
+                found.set_png(png)
+            except Exception as error:
+                raise ControllerError("INVALID_ARGUMENT", f"The picture cannot be read: {error}", parameter="png")
+            archive.save_texture(found, pixel_format)
+            return found.summary()
+        return self.archive_transaction(path, work, commit, render, label="texture changed", compression=compression,
+                                        best_pixel_format=best_pixel_format)
+
+    def mesh_summary(self, path, mesh=None):
+        """The meshes of an archive (summaries), or one mesh in detail (by file, name or index)."""
+        import edit
+        asset, archive = self._open_archive(path)
+        try:
+            if mesh is None:
+                return {"asset": asset.path, "meshes": [found.summary() for found in archive.meshes()]}
+            found = archive.mesh(_key(mesh))
+        except edit.EditError as error:
+            raise ControllerError("EDIT_FAILED", str(error), path=asset.path)
+        data = dict(found.summary(), asset=asset.path)
+        data["used_bones"] = [found.bone_names[index] for index in found.used_bones()]
+        data["material_detail"] = jsonable(archive.material(found.material).summary()) \
+            if found.material in archive.material_names() else None
+        return data
 
     # Renders without a window
 

@@ -63,3 +63,64 @@ def retime_layers(rule: str = "") -> str:
         "look that every layer shows where and when it should.",
         "6. Report the new timing of each layer (start, end) and the frames you checked.",
     ])
+
+
+@prompt("edit_mesh_geometry")
+def edit_mesh_geometry(asset: str, change: str, mesh: str = "") -> str:
+    """Changes the geometry of a mesh of an archive with archive_edit (move, scale, delete or reshape vertices),
+    checks the render before and after, and keeps the change only when it looks right.
+
+    Args:
+        asset: path of the archive asset (see asset_list), e.g. "b000002.xc".
+        change: what to do to the mesh, in words ("raise it by 2 units", "remove the triangles below the waist"...).
+        mesh: the mesh (file "000.prm", name or index); found from the summary when empty.
+    """
+    target = f"the mesh {mesh!r}" if mesh else "the mesh the change is about (pick it from the summary)"
+    return "\n".join([
+        f"Edit the geometry of {target} of {asset} in studio_render: {change}.",
+        "",
+        "1. docs_read(\"editing\") if you have not: the Mesh fields and the examples. docs_read(\"formats/xmpr\") gives the "
+        "format notes when it is listed by docs_list.",
+        f"2. mesh_summary({{\"asset_path\": {asset!r}}}) (or archive_summary): vertices, triangles, bounds, bones, "
+        "material. Units are those of the file; y is up.",
+        "3. render_frame (camera_frame_all first if the mesh is not in view) to see it before the change.",
+        "4. Write the script on `archive.mesh(...)` with numpy: positions (N, 3), normals, uv0/uv1, triangles (M, 3). "
+        "Every triangle of an outlined mesh is stored twice (the second copy reversed): delete or move both. Keep "
+        "normals consistent (recompute them when the shape changes a lot). Print a few numbers (bounds, counts).",
+        f"5. archive_edit({{\"asset_path\": {asset!r}, \"script\": ..., \"commit\": false}}): a dry run. Read stdout and "
+        "validation (errors block the commit, warnings are the addon's checks).",
+        "6. archive_edit again with commit true and render true; compare the image with the one before.",
+        "7. If it is wrong, asset_undo and try again. When it is right, project_save.",
+        "",
+        "Report the change (counts and bounds before / after), the warnings, and the frames you checked.",
+    ])
+
+
+@prompt("debug_material")
+def debug_material(asset: str, mesh: str = "") -> str:
+    """Investigates why a mesh is drawn wrong (too dark, not transparent, wrong color, missing): its material, render
+    state, lighting, textures and render program, then a fix tried with archive_edit and checked on a render.
+
+    Args:
+        asset: path of the archive asset.
+        mesh: the mesh drawn wrong (file, name or index); every mesh of the archive when empty.
+    """
+    which = f"mesh_summary({{\"asset_path\": {asset!r}, \"mesh\": {mesh!r}}})" if mesh else \
+        f"mesh_summary({{\"asset_path\": {asset!r}}})"
+    return "\n".join([
+        f"Find why a mesh of {asset} is drawn wrong in studio_render, and fix it if the archive is at fault.",
+        "",
+        f"1. {which}: material, render program (hash), draw priority, base transparency, bones.",
+        f"2. archive_summary({{\"asset_path\": {asset!r}}}): the material's render state (blend, depth, alpha test, "
+        "cull), whether it is lit, its textures (size, pixel format). archive_read_file with format \"json\" on its "
+        ".atr / .mtr for the whole state; texture_get to look at a texture.",
+        "3. docs_read(\"formats/atr\"), (\"formats/mtr\"), (\"formats/xmpr\") when docs_list has them: what each field "
+        "does in game.",
+        "4. render_frame to see the problem; the validation warnings of a dry run (archive_edit with commit false and "
+        "an empty change such as print(archive.material(0).resolved())) tell an unknown render program or a skinned / "
+        "rigid mismatch.",
+        "5. Try a fix with archive_edit (render state through archive.material(...).atr + save_material, a texture "
+        "with save_texture, mesh fields with save_mesh), commit true and render true; asset_undo when it does not help.",
+        "",
+        "Report the cause you found (with the field values), what you changed, and the render before / after.",
+    ])

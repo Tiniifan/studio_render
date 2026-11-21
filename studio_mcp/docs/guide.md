@@ -43,6 +43,8 @@ studio_render draws the 3D files of Level-5 3DS games (Inazuma Eleven GO, Yo-kai
 
 **Retime layers on the cuts** (the `retime_layers` prompt): `timeline_get` → `layer_align_to_cut` per layer → `layer_order` → check.
 
+**Edit the files of an archive** (meshes, textures, materials, animations, cameras...; the `edit_mesh_geometry` and `debug_material` prompts): read `docs_read("editing")`, look with `archive_summary` / `mesh_summary` / `texture_get`, then `archive_edit(asset_path, script)` runs a Python script on the archive (`commit=false` for a dry run, `render=true` for an image after). The change is validated, drawn at once, saved with the project; `asset_undo` takes it back.
+
 ## Checking your work
 
 * `render_frame(frame, width, height, camera)` returns a **PNG of a frame drawn off screen**: it never moves the user's view. Look at it after each change that should show. `camera="game"` draws the game camera even when the window is on the free camera.
