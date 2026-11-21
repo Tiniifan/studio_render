@@ -32,9 +32,6 @@ them for one call, a script can change `archive.compression` / `archive.best_pix
 `archive.save_texture(texture, best_pixel_format=False, compression="LZ10")`. Each entry of `changed` says the
 compression (and the pixel format of a texture) a file was written with.
 
-Before touching a format, its notes may be served as `formats/<name>` topics (docs_list): what is confirmed, what is a
-guess.
-
 ## What can be edited
 
 | Files | Read | Written by | Notes |

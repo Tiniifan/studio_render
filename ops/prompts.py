@@ -79,8 +79,7 @@ def edit_mesh_geometry(asset: str, change: str, mesh: str = "") -> str:
     return "\n".join([
         f"Edit the geometry of {target} of {asset} in studio_render: {change}.",
         "",
-        "1. docs_read(\"editing\") if you have not: the Mesh fields and the examples. docs_read(\"formats/xmpr\") gives the "
-        "format notes when it is listed by docs_list.",
+        "1. docs_read(\"editing\") if you have not: the Mesh fields and the examples.",
         f"2. mesh_summary({{\"asset_path\": {asset!r}}}) (or archive_summary): vertices, triangles, bounds, bones, "
         "material. Units are those of the file; y is up.",
         "3. render_frame (camera_frame_all first if the mesh is not in view) to see it before the change.",
@@ -114,12 +113,10 @@ def debug_material(asset: str, mesh: str = "") -> str:
         f"2. archive_summary({{\"asset_path\": {asset!r}}}): the material's render state (blend, depth, alpha test, "
         "cull), whether it is lit, its textures (size, pixel format). archive_read_file with format \"json\" on its "
         ".atr / .mtr for the whole state; texture_get to look at a texture.",
-        "3. docs_read(\"formats/atr\"), (\"formats/mtr\"), (\"formats/xmpr\") when docs_list has them: what each field "
-        "does in game.",
-        "4. render_frame to see the problem; the validation warnings of a dry run (archive_edit with commit false and "
+        "3. render_frame to see the problem; the validation warnings of a dry run (archive_edit with commit false and "
         "an empty change such as print(archive.material(0).resolved())) tell an unknown render program or a skinned / "
         "rigid mismatch.",
-        "5. Try a fix with archive_edit (render state through archive.material(...).atr + save_material, a texture "
+        "4. Try a fix with archive_edit (render state through archive.material(...).atr + save_material, a texture "
         "with save_texture, mesh fields with save_mesh), commit true and render true; asset_undo when it does not help.",
         "",
         "Report the cause you found (with the field values), what you changed, and the render before / after.",
