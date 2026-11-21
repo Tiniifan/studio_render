@@ -3,9 +3,10 @@
 build_server(controller, submit) makes the server (the low level Server of the mcp SDK); every call runs on the
 owner thread of the controller through submit (ops/runner.py). Two transports:
 * run_stdio(server): stdin/stdout, the server without a window (main.py --mcp-headless);
-* HttpServer: streamable HTTP on 127.0.0.1 in a thread of its own, for the window (main.py --mcp). A client sends
-  the token in "Authorization: Bearer <token>"; a request from a web page of another origin is refused. The port and
-  the token are written to the connection file (connection_path()) for the console and the clients.
+* HttpServer: streamable HTTP on 127.0.0.1 in a thread of its own, for the window (main.py --mcp) and the console
+  sessions (cli.py session start). A client sends the token in "Authorization: Bearer <token>"; a request from a web
+  page of another origin is refused. The url and the token are written to the instance file of the process
+  (instances.py) for the console and the clients.
 
 Results: a dict goes as structured content and as JSON text, a list or a number as {"result": ...}, a string as
 text, an Image as image content (with its info as JSON text). A ControllerError, or any error, is a tool error whose
@@ -14,7 +15,6 @@ text and structured content are {code, message, details}.
 import base64
 import hmac
 import json
-import os
 import socket
 import threading
 import time
@@ -32,6 +32,7 @@ NAME = "studio_render"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 PATH = "/mcp"
+SHUTDOWN_PATH = "/shutdown"
 
 INSTRUCTIONS = """studio_render is a viewer of the 3D files of Level-5 3DS games (Inazuma Eleven GO, Yo-kai Watch, \
 Professor Layton...): models, animations, cameras and effects drawn as the games draw them, laid out on a timeline \
@@ -141,7 +142,7 @@ class _TokenCheck:
         if scope["type"] == "http":
             given = dict(scope.get("headers") or []).get(b"authorization", b"")
             if not hmac.compare_digest(given, self.expected):
-                body = _json({"code": "UNAUTHORIZED", "message": "Missing or wrong bearer token (see mcp.json)."})
+                body = _json({"code": "UNAUTHORIZED", "message": "Missing or wrong bearer token (see the instance file)."})
                 await send({"type": "http.response.start", "status": 401,
                             "headers": [(b"content-type", b"application/json"),
                                         (b"www-authenticate", b"Bearer")]})
@@ -150,17 +151,46 @@ class _TokenCheck:
         await self.app(scope, receive, send)
 
 
+class _Shutdown:
+    """ASGI middleware: POST /shutdown asks the process to end (a console session). on_shutdown(discard_changes) is
+    awaited: an error {code, message, details} refuses (409), None accepts (200)."""
+
+    def __init__(self, app, on_shutdown):
+        self.app = app
+        self.on_shutdown = on_shutdown
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("path") != SHUTDOWN_PATH or scope.get("method") != "POST":
+            return await self.app(scope, receive, send)
+        body = b""
+        while True:
+            message = await receive()
+            body += message.get("body", b"")
+            if not message.get("more_body"):
+                break
+        try:
+            discard = bool(json.loads(body or b"{}").get("discard_changes"))
+        except (ValueError, AttributeError):
+            discard = False
+        error = await self.on_shutdown(discard)
+        await send({"type": "http.response.start", "status": 409 if error else 200,
+                    "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": _json(error or {"stopping": True}).encode()})
+
+
 class HttpServer:
     """The MCP server on streamable HTTP, in a thread of its own (its asyncio loop runs uvicorn).
 
-    port 0 takes a free port; start() raises OSError when the port is taken. url and port are known after start()."""
+    port 0 takes a free port; start() raises OSError when the port is taken. url and port are known after start().
+    on_shutdown (async, see _Shutdown) serves POST /shutdown, for the console sessions."""
 
-    def __init__(self, server, port=DEFAULT_PORT, token=None, host=HOST):
+    def __init__(self, server, port=DEFAULT_PORT, token=None, host=HOST, on_shutdown=None):
         import secrets
         self.server = server
         self.host = host
         self.port = port
         self.token = token or secrets.token_urlsafe(32)
+        self.on_shutdown = on_shutdown
         self._uvicorn = None
         self._thread = None
         self._socket = None
@@ -169,6 +199,10 @@ class HttpServer:
     def url(self):
         return f"http://{self.host}:{self.port}{PATH}"
 
+    @property
+    def shutdown_url(self):
+        return f"http://{self.host}:{self.port}{SHUTDOWN_PATH}"
+
     def app(self):
         security = TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
@@ -176,6 +210,8 @@ class HttpServer:
             allowed_origins=[f"http://{self.host}:*", "http://localhost:*"])
         app = self.server.streamable_http_app(streamable_http_path=PATH, host=self.host,
                                               transport_security=security)
+        if self.on_shutdown is not None:
+            app = _Shutdown(app, self.on_shutdown)
         return _TokenCheck(app, self.token)
 
     def start(self, timeout=10):
@@ -209,44 +245,3 @@ class HttpServer:
         if self._socket is not None:
             self._socket.close()
             self._socket = None
-
-
-# The connection file: how the console and the clients find the window's server
-
-def connection_path():
-    """%LOCALAPPDATA%/studio_render/mcp.json (~/.local/share/studio_render/mcp.json elsewhere)."""
-    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
-    return os.path.join(base, "studio_render", "mcp.json")
-
-
-def write_connection(http, project_path=None, path=None):
-    """Writes {url, host, port, token, pid, project} for the server of this process."""
-    path = path or connection_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    data = {"url": http.url, "host": http.host, "port": http.port, "token": http.token, "pid": os.getpid(),
-            "project": project_path, "version": VERSION}
-    temporary = path + ".tmp"
-    with open(temporary, "w", encoding="utf-8") as stream:
-        json.dump(data, stream, indent=2)
-    os.replace(temporary, path)
-    return path
-
-
-def read_connection(path=None):
-    """The connection file, or None when there is none (or it cannot be read)."""
-    try:
-        with open(path or connection_path(), encoding="utf-8") as stream:
-            return json.load(stream)
-    except (OSError, ValueError):
-        return None
-
-
-def remove_connection(path=None):
-    """Removes the connection file when it is this process's (another window may have written it since)."""
-    path = path or connection_path()
-    data = read_connection(path)
-    if data is not None and data.get("pid") == os.getpid():
-        try:
-            os.remove(path)
-        except OSError:
-            pass

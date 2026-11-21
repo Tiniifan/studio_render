@@ -104,11 +104,12 @@ def main(argv=None):
     parser.add_argument("--no-outlines", action="store_true")
     parser.add_argument("--mcp", action="store_true",
                         help="serve the window to AI agents: MCP server on streamable HTTP at 127.0.0.1 (connection "
-                             "and token in %%LOCALAPPDATA%%/studio_render/mcp.json)")
+                             "and token in %%LOCALAPPDATA%%/studio_render/instances/<pid>.json, see cli.py)")
     parser.add_argument("--mcp-port", type=int, metavar="PORT", help="port of the MCP server; by default 8765, or "
                         "another free port when 8765 is taken")
     parser.add_argument("--mcp-headless", action="store_true",
-                        help="MCP server on stdin/stdout without a window")
+                        help="MCP server on stdin/stdout without a window (the same as cli.py mcp "
+                        "--headless)")
     args = parser.parse_args(argv)
 
     if args.screenshot:

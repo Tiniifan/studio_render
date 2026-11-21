@@ -18,6 +18,9 @@ the help of each parameter. Write it for an AI reader: units, bounds, side effec
 A result is JSON-able (a dict, a list, a string, a number, None) or an Image (PNG bytes). A refusal raises
 ControllerError(code, message, **details); callers turn it into an error {code, message, details}.
 
+standalone=True: the operation does not use the project (documents, list of engines...): the console runs it in its
+own process when no target (session, window, .srp) is given.
+
 long=True: the operation starts a controller job and returns its JSON (job.to_json(), with "id"). The caller follows
 the job to its end (progress notifications in MCP), unless the call passes wait=False; a timeout parameter, when the
 operation has one, bounds the wait (seconds).
@@ -110,13 +113,14 @@ class Param:
 class Operation:
     """A declared operation: see the module docstring."""
 
-    def __init__(self, name, function, mutates=False, long=False):
+    def __init__(self, name, function, mutates=False, long=False, standalone=False):
         if not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+", name):
             raise ValueError(f"{name}: an operation is named domain.verb (lower case, digits, _)")
         self.name = name
         self.function = function
         self.mutates = mutates
         self.long = long
+        self.standalone = standalone
         self.description, helps = parse_docstring(function.__doc__)
         hints = typing.get_type_hints(function, include_extras=True)
         parameters = list(inspect.signature(function).parameters.values())[1:]   # the controller first
@@ -183,6 +187,7 @@ class Operation:
             "description": self.description,
             "mutates": self.mutates,
             "long": self.long,
+            "standalone": self.standalone,
             "params": [param.to_json(properties.get(param.name)) for param in self.params],
         }
 
@@ -257,10 +262,10 @@ class Registry:
 REGISTRY = Registry()
 
 
-def operation(name, mutates=False, long=False, registry=None):
+def operation(name, mutates=False, long=False, standalone=False, registry=None):
     """Declares a function as an operation (see the module docstring); the function is returned unchanged."""
     def declare(function):
-        (registry or REGISTRY).add(Operation(name, function, mutates, long))
+        (registry or REGISTRY).add(Operation(name, function, mutates, long, standalone))
         return function
     return declare
 

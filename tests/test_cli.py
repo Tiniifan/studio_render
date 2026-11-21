@@ -1,0 +1,352 @@
+"""The console (cli.py): the parser generated from the registry, the targets (--project, sessions, --attach), the
+JSON output and the exit codes, run, help --json, and the stdio MCP proxy (mcp) through the SDK client."""
+import asyncio
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+from typing import Literal
+
+import pytest
+from mcp import Client, StdioServerParameters
+from PIL import Image
+
+import cli
+import ops
+from conftest import ROOT, require_engine
+from controller import StudioController
+from ops.registry import operation
+from preferences import Preferences
+from studio_mcp import instances
+from studio_mcp.dispatch import OwnerThread
+from studio_mcp.server import HttpServer, build_server
+from test_registry import _counting_registry
+
+CLI = os.path.join(ROOT, "cli.py")
+
+
+@pytest.fixture(autouse=True)
+def instances_folder(tmp_path, monkeypatch):
+    """The instance files of the test, not those of the windows and sessions of the user."""
+    folder = tmp_path / "instances"
+    monkeypatch.setenv("STUDIO_RENDER_INSTANCES", str(folder))
+    return folder
+
+
+def _console(registry=None, **keywords):
+    stdout, stderr = io.StringIO(), io.StringIO()
+    return cli.Console(registry, stdout=stdout, stderr=stderr, **keywords), stdout, stderr
+
+
+def _run(argv, registry=None, output="json"):
+    """(exit code, stdout, stderr) of a command run in this process."""
+    console, stdout, stderr = _console(registry, output=output)
+    try:
+        code = console.execute(argv)
+    finally:
+        console.close()
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+def _json_out(argv, registry=None):
+    code, out, err = _run(argv, registry)
+    assert code == 0, err
+    return json.loads(out)
+
+
+def _json_error(argv, expected_exit, registry=None):
+    code, out, err = _run(argv, registry)
+    assert code == expected_exit, (out, err)
+    assert out == ""
+    data = json.loads(err)
+    assert set(data) == {"code", "message", "details"}
+    return data
+
+
+def _cli(*args, timeout=180):
+    """A command in a process of its own: (exit code, stdout, stderr)."""
+    process = subprocess.run([sys.executable, CLI, *args], capture_output=True, text=True, encoding="utf-8",
+                             cwd=ROOT, timeout=timeout, env=dict(os.environ))
+    return process.returncode, process.stdout, process.stderr
+
+
+def _touch_registry():
+    """The registry with test.touch: a mutating operation that changes the project."""
+    registry = ops.REGISTRY.copy()
+
+    def touch(ctl, label: str = "x") -> dict:
+        """Marks the project changed.
+
+        Args:
+            label: anything.
+        """
+        ctl.project.dirty = True
+        return {"label": label}
+
+    operation("test.touch", mutates=True, registry=registry)(touch)
+    return registry
+
+
+@pytest.fixture
+def srp(tmp_path):
+    """An empty saved project (IE4)."""
+    require_engine("IE4")
+    controller = StudioController("IE4", Preferences(str(tmp_path / "studio_render.ini")))
+    controller.project.dirty = True
+    path = str(tmp_path / "a.srp")
+    controller.save_project(path)
+    return path
+
+
+# The parser
+
+def test_parser_has_every_operation():
+    parser = cli.build_parser()
+    for op in ops.REGISTRY.list():
+        domain, verb = cli.command_words(op)
+        ns = parser.parse_args([domain, verb] + [f"--{p.name.replace('_', '-')}=1" for p in op.params
+                                                 if p.required and cli.argument_spec(p.annotation)[0] == "value"])
+        assert ns._operation == op.name
+    commands = {entry["command"]: entry for entry in cli.catalog()["commands"]}
+    assert set(commands) == {cli.command_of(op) for op in ops.REGISTRY.list()}
+    assert commands["render frame"]["image"] and not commands["player get"]["image"]
+
+
+def _sample(ctl, name: str, count: int = 2, mode: str | None = None, flag: bool = True, scale: float = 1.0,
+            kind: Literal["a", "b"] = "a", items: list[int] | None = None, extra: dict | None = None) -> dict:
+    """Does a sample thing.
+
+    Args:
+        name: the name.
+        count: how many.
+        mode: a mode.
+        flag: a flag.
+        scale: a factor.
+        kind: a or b.
+        items: numbers.
+        extra: anything.
+    """
+    return {}
+
+
+def test_parser_types_and_positional():
+    registry = ops.Registry()
+    operation("sample.do_it", registry=registry)(_sample)
+    op = registry.get("sample.do_it")
+    assert cli.positional_param(op).name == "name"
+    assert cli.positional_param(ops.REGISTRY.get("player.seek")) is None          # first parameter: an int
+    assert cli.positional_param(ops.REGISTRY.get("project.save")).name == "path"   # str | None
+    parser = cli.build_parser(registry)
+
+    def arguments(*words):
+        return cli.operation_arguments(op, parser.parse_args(list(words)))
+
+    assert arguments("sample", "do-it", "x") == {"name": "x"}                     # only what is given
+    assert arguments("sample", "do_it", "--name", "x") == {"name": "x"}           # the alias with "_"
+    assert arguments("sample", "do-it", "x", "--count", "3", "--no-flag", "--scale", "0.5", "--kind", "b",
+                     "--items", "1", "2", "--extra", '{"a": 1}', "--mode", "m") == {
+        "name": "x", "count": 3, "flag": False, "scale": 0.5, "kind": "b", "items": [1, 2], "extra": {"a": 1},
+        "mode": "m"}
+    assert arguments("sample", "do-it", "--args", '{"name": "j", "count": 9}', "--count", "4") == {
+        "name": "j", "count": 4}
+    for words in (["sample", "do-it"], ["sample", "do-it", "x", "--name", "y"], ["sample", "do-it", "x", "--count",
+                                                                                   "z"],
+                  ["sample", "do-it", "x", "--kind", "c"]):
+        with pytest.raises(cli.CliError) as caught:
+            arguments(*words)
+        assert caught.value.code == "USAGE"
+
+
+def test_help_json_and_docs_without_target():
+    data = _json_out(["help", "--json"])
+    assert data["program"] == "studio_render_cli" and data["exit_codes"]["4"]
+    seek = next(entry for entry in data["commands"] if entry["command"] == "player seek")
+    assert seek["name"] == "player.seek" and seek["mutates"]
+    assert [param["option"] for param in seek["params"]][:2] == ["--frame", "--timecode"]
+    opened = next(entry for entry in data["commands"] if entry["command"] == "project open")
+    assert opened["params"][0]["positional"] and "--no-discard-changes" in opened["params"][1]["option"]
+    assert _json_out(["help", "player", "seek", "--json"])["name"] == "player.seek"
+    code, out, _ = _run(["help", "player", "seek"], output="human")
+    assert code == 0
+    # Standalone operations run without a target
+    assert "guide" in [topic["topic"] for topic in _json_out(["docs", "list"])["topics"]]
+    assert _json_out(["docs", "read", "guide"])["text"].startswith("# studio_render")
+    assert _json_error(["docs", "read", "nothing"], 3)["code"] == "DOC_NOT_FOUND"
+
+
+def test_no_target_and_usage_errors():
+    data = _json_error(["project", "info"], 2)
+    assert data["code"] == "NO_TARGET" and data["details"]["instances"] == []
+    assert _json_error(["player", "seek", "--frame", "x"], 2)["code"] == "USAGE"
+    assert _json_error(["no-such-command"], 2)["code"] == "USAGE"
+    assert _json_error(["--session", "a", "--attach", "project", "info"], 2)["code"] == "USAGE"
+    assert _json_error(["--dry-run", "project", "info"], 2)["code"] == "USAGE"
+    assert _json_error(["--session", "nope", "project", "info"], 3)["code"] == "SESSION_NOT_FOUND"
+    assert _json_error(["--attach", "project", "info"], 3)["code"] == "WINDOW_NOT_FOUND"
+    code, _, err = _run(["project", "info"], output="human")
+    assert code == 2 and err.startswith("error NO_TARGET:")
+
+
+# --project: one command in this process
+
+def test_project_one_shot(srp, tmp_path):
+    registry = _touch_registry()
+    info = _json_out(["--project", srp, "project", "info"], registry)
+    assert instances.same_file(info["path"], srp) and info["engine"] == "IE4"
+
+    def touched():
+        return os.stat(srp).st_mtime != 0
+
+    # A command that changes the project saves it; --dry-run does not; a read only command does not
+    os.utime(srp, (0, 0))
+    _json_out(["--project", srp, "--dry-run", "test", "touch"], registry)
+    assert not touched()
+    _json_out(["--project", srp, "player", "get"], registry)
+    assert not touched()
+    assert _json_out(["test", "touch", "--label", "y", "--project", srp], registry) == {"label": "y"}
+    assert touched()
+    other = str(tmp_path / "b.srp")
+    _json_out(["--project", srp, "--save-as", other, "player", "get"], registry)
+    assert os.path.isfile(other)
+
+    out = str(tmp_path / "frame.png")
+    data = _json_out(["--project", srp, "render", "frame", "--width", "64", "--height", "40", "--out", out])
+    assert data["path"] == out and data["width"] == 64 and Image.open(out).size == (64, 40)
+    data = _json_out(["--project", srp, "render", "frame", "--width", "32", "--height", "20"])
+    assert os.path.isfile(data["path"])
+    os.remove(data["path"])
+
+    assert _json_error(["--project", str(tmp_path / "none.srp"), "project", "info"], 3)["code"] == "FILE_NOT_FOUND"
+    assert _json_error(["--project", srp, "job", "status", "job-9"], 3)["code"] == "JOB_NOT_FOUND"
+    assert _json_error(["--project", srp, "player", "seek"], 2)["code"] == "INVALID_ARGUMENT"
+
+
+def test_run_script(srp, tmp_path):
+    script = tmp_path / "commands.txt"
+    script.write_text("# a comment\nplayer get\n\nplayer seek --frame 0\njob status job-9\nplayer get\n",
+                      encoding="utf-8")
+    code, out, err = _run(["run", str(script), "--project", srp])
+    assert code == 3
+    assert len(out.splitlines()) == 2 and json.loads(err)["code"] == "JOB_NOT_FOUND"
+    code, out, err = _run(["run", str(script), "--project", srp, "--keep-going"])
+    assert code == 3 and len(out.splitlines()) == 3
+    assert _run(["run", str(tmp_path / "missing.txt")])[0] == 3
+
+
+# --attach: the window's server (here in this process, with a controller without a window)
+
+@pytest.fixture
+def window(tmp_path, srp):
+    """A window instance: an HttpServer of a controller with srp open; the registry has test.count."""
+    owner = OwnerThread()
+    controller = owner.submit(lambda: StudioController("IE4", Preferences(str(tmp_path / "studio_render.ini")),
+                                                       call_on_owner=owner)).result()
+    owner.submit(controller.open_project, srp).result()
+    release = threading.Event()
+    release.set()
+    http = HttpServer(build_server(controller, owner.submit, _counting_registry(release)), port=0).start()
+    instances.write_instance(instances.WINDOW, "window-test", http, srp)
+    yield http, controller
+    instances.remove_instance()
+    http.stop()
+    owner.stop()
+
+
+def test_attach(window, srp):
+    http, controller = window
+    info = _json_out(["--attach", "project", "info"])
+    assert instances.same_file(info["path"], srp)
+    assert _json_out(["player", "seek", "--frame", "0", "--attach"])["frame"] == 0
+    assert _json_out(["--window", "window-test", "player", "get"])["fps"] == 30
+    assert _json_error(["--attach", "job", "status", "job-9"], 3)["code"] == "JOB_NOT_FOUND"
+    data = _json_error(["--project", srp, "project", "info"], 3)
+    assert data["code"] == "PROJECT_OPEN_IN_GUI" and data["details"]["window"]["name"] == "window-test"
+    assert "token" not in json.dumps(data)
+    data = _json_error(["project", "info"], 2)
+    assert data["code"] == "NO_TARGET" and data["details"]["instances"][0]["kind"] == "window"
+    listed = _json_out(["session", "list"])
+    assert [each["name"] for each in listed["instances"]] == ["window-test"] and listed["last_session"] is None
+
+
+def test_mcp_proxy(window):
+    """cli.py mcp (no target, one window runs): a transparent proxy of its tools, resources and progress."""
+    params = StdioServerParameters(command=sys.executable, args=[CLI, "mcp"], cwd=ROOT, env=dict(os.environ))
+
+    async def session():
+        async with Client(params, read_timeout_seconds=120) as client:
+            assert "studio_render" in client.instructions
+            tools = {tool.name for tool in (await client.list_tools()).tools}
+            assert tools == {op.tool_name for op in ops.REGISTRY.list()} | {"test_count"}
+            seen = []
+
+            async def progress(done, total, message):
+                seen.append((done, total, message))
+
+            result = await client.call_tool("test_count", {"steps": 3}, progress_callback=progress)
+            assert not result.is_error and result.structured_content["result"] == {"counted": 3}
+            assert seen and seen[-1] == (3.0, 3.0, "counted")
+            result = await client.call_tool("job_status", {"job_id": "job-99"})
+            assert result.is_error and result.structured_content["code"] == "JOB_NOT_FOUND"
+            document = await client.read_resource("studio-render://player")
+            assert json.loads(document.contents[0].text)["fps"] == 30
+
+    asyncio.run(session())
+
+
+def test_mcp_headless():
+    params = StdioServerParameters(command=sys.executable, args=[CLI, "mcp", "--headless"], cwd=ROOT,
+                                   env=dict(os.environ))
+
+    async def session():
+        async with Client(params, read_timeout_seconds=120) as client:
+            tools = {tool.name for tool in (await client.list_tools()).tools}
+            assert tools == {op.tool_name for op in ops.REGISTRY.list()}
+            assert not (await client.call_tool("player_get", {})).is_error
+
+    asyncio.run(session())
+
+
+# Sessions: detached processes
+
+def test_session_lifecycle(srp, tmp_path):
+    try:
+        code, out, err = _cli("session", "start", "--project", srp, "--name", "t1")
+        assert code == 0, err
+        started = json.loads(out)
+        assert started["name"] == "t1" and instances.same_file(started["project"], srp) and "token" not in started
+        code, _, err = _cli("session", "start", "--name", "t1")
+        assert code == 3 and json.loads(err)["code"] == "SESSION_EXISTS"
+        code, out, err = _cli("session", "start", "--name", "t2")
+        assert code == 0, err
+
+        assert _json_out(["--session", "t1", "project", "info"])["unsaved_changes"] is False
+        assert _json_out(["--session", "last", "project", "info"])["path"] is None          # t2: untitled
+        assert _json_out(["--session", "t1", "player", "seek", "--frame", "0"])["frame"] == 0
+        assert _json_error(["--project", srp, "project", "info"], 3)["code"] == "PROJECT_OPEN_IN_SESSION"
+        listed = _json_out(["session", "list"])
+        assert [each["name"] for each in listed["instances"]] == ["t1", "t2"] and listed["last_session"] == "t2"
+
+        # Save as: the instance file follows the project
+        other = str(tmp_path / "c.srp")
+        _json_out(["--session", "t2", "project", "save", other])
+        assert instances.same_file(_json_out(["session", "list"])["instances"][1]["project"], other)
+
+        code, out, err = _cli("session", "stop", "t1")
+        assert code == 0, err
+        assert json.loads(out)["stopped"][0]["name"] == "t1"
+        assert [each["name"] for each in _json_out(["session", "list"])["instances"]] == ["t2"]
+    finally:
+        _cli("session", "stop", "--all", "--discard-changes", "--kill")
+    assert _json_out(["session", "list"])["instances"] == []
+
+
+def test_session_start_errors(tmp_path):
+    code, _, err = _cli("session", "start", "--project", str(tmp_path / "none.srp"))
+    assert code == 3 and json.loads(err)["code"] == "FILE_NOT_FOUND"
+    bad = tmp_path / "bad.srp"
+    bad.write_text("not json", encoding="utf-8")
+    code, _, err = _cli("session", "start", "--project", str(bad))
+    assert code == 3 and json.loads(err)["code"] == "PROJECT_INVALID"
+    assert _json_out(["session", "list"])["instances"] == []

@@ -19,7 +19,8 @@ from conftest import ROOT
 from controller import StudioController
 from preferences import Preferences
 from studio_mcp.dispatch import OwnerThread
-from studio_mcp.server import HttpServer, build_server, read_connection, remove_connection, write_connection
+from studio_mcp import instances
+from studio_mcp.server import HttpServer, build_server
 from test_registry import _counting_registry
 
 
@@ -192,21 +193,25 @@ def test_http_jobs_and_progress(http_server):
     _run(session())
 
 
-def test_connection_file(http_server, tmp_path):
+def test_instance_files(http_server, tmp_path, monkeypatch):
     http, _, _ = http_server
-    path = str(tmp_path / "studio_render" / "mcp.json")
-    write_connection(http, "C:/projects/a.srp", path)
-    data = read_connection(path)
+    folder = tmp_path / "instances"
+    monkeypatch.setenv("STUDIO_RENDER_INSTANCES", str(folder))
+    assert instances.list_instances() == []
+    instances.write_instance(instances.WINDOW, "window-1", http, "C:/projects/a.srp")
+    (data,) = instances.list_instances()
     assert data["port"] == http.port and data["token"] == http.token and data["pid"] == os.getpid()
-    assert data["url"] == http.url and data["project"] == "C:/projects/a.srp"
-    # Written by another process: left in place
-    with open(path, "w", encoding="utf-8") as stream:
-        json.dump(dict(data, pid=data["pid"] + 1), stream)
-    remove_connection(path)
-    assert os.path.exists(path)
-    write_connection(http, None, path)
-    remove_connection(path)
-    assert not os.path.exists(path) and read_connection(path) is None
+    assert data["url"] == http.url and data["project"] == "C:/projects/a.srp" and data["kind"] == "window"
+    assert "token" not in instances.public(data)
+    # The file of a dead process is ignored and removed
+    dead = dict(data, pid=999999999)
+    with open(folder / "999999999.json", "w", encoding="utf-8") as stream:
+        json.dump(dead, stream)
+    assert [each["pid"] for each in instances.list_instances()] == [os.getpid()]
+    assert not (folder / "999999999.json").exists()
+    assert instances.list_instances("session") == []
+    instances.remove_instance()
+    assert instances.list_instances() == [] and not os.listdir(folder)
 
 
 def test_port_taken(http_server):

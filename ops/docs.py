@@ -25,13 +25,13 @@ def summary(path):
     return ""
 
 
-@operation("docs.list")
+@operation("docs.list", standalone=True)
 def docs_list(ctl: StudioController) -> dict:
     """The documents about studio_render, each with a one line summary; read one with docs_read."""
     return {"topics": [{"topic": topic, "summary": summary(path)} for topic, path in topics().items()]}
 
 
-@operation("docs.read")
+@operation("docs.read", standalone=True)
 def docs_read(ctl: StudioController, topic: str = "guide") -> str:
     """A document about studio_render, in Markdown. Start with "guide". Errors: DOC_NOT_FOUND.
 
