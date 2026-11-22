@@ -23,8 +23,9 @@ tools/templates/
 # Builds of build_exe.bat: out/<version>/studio_render/ and studio_render.zip
 out/
 
-# Local documents
+# Local documents; the local instructions for agents (they import the versioned studio_mcp/CONTRIBUTING.md)
 /docs/
+/CLAUDE.md
 /build_venv
 
 # Tests: local fixture paths (game data stays outside the repository), reference screenshots (derived from game data)

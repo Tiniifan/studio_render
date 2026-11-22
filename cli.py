@@ -226,7 +226,7 @@ def _target_options(parser):
                        help="the window started with main.py --mcp")
     group.add_argument("--window", metavar="NAME|PID", default=argparse.SUPPRESS,
                        help="with --attach, the window when several run")
-    group.add_argument("--install-project-engine", dest="install_engine", action="store_true",
+    group.add_argument("--install-project-engine", dest="install_project_engine", action="store_true",
                        default=argparse.SUPPRESS,
                        help="with --project, install the engine of the project when it is not installed")
     group.add_argument("--dry-run", action="store_true", default=argparse.SUPPRESS,
@@ -715,7 +715,7 @@ def _wanted_output(argv):
     return None
 
 
-TARGET_KEYS = ("project", "session", "attach", "window", "install_engine", "dry_run", "save_as")
+TARGET_KEYS = ("project", "session", "attach", "window", "install_project_engine", "dry_run", "save_as")
 
 
 class Console:
@@ -891,7 +891,7 @@ class Console:
             path = os.path.abspath(options["project"])
             check_project_free(path)
             return self._kept(("project", os.path.normcase(path)),
-                              lambda: LocalTarget(self.registry, path, bool(options.get("install_engine"))))
+                              lambda: LocalTarget(self.registry, path, bool(options.get("install_project_engine"))))
         if chosen[0] == "session":
             return RemoteTarget(find_session(options["session"]))
         return RemoteTarget(find_window(options.get("window")))

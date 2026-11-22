@@ -1,0 +1,367 @@
+# Coverage matrix: what the window and the controller can do -> the operations (MCP tools and console commands) that
+# do it for an agent. Checked by tests/test_mcp_coverage.py; the procedure is studio_mcp/CONTRIBUTING.md.
+#
+# A value is one of:
+#   "domain.verb"                              the operation that exposes it
+#   ["domain.verb", "other.verb"]              several operations
+#   { ops = ["domain.verb"], note = "..." }    operation(s), with a remark (an equivalent rather than the same call...)
+#   { exclude = "<category>", why = "..." }    not exposed, on purpose
+# Exclusion categories:
+#   internal       a helper or plumbing the operations already use (lookups, signal follow-ups, conversions)
+#   window-only    purely visual or interactive state of the window (panels, selection, zoom, dialogs to choose)
+#   gpu            needs the window's OpenGL context or the offscreen context, used by the render operations
+#   startup        command line or first start of the window
+#   informational  a disabled entry that only explains something
+#
+# Keys of the window sections are what tests/test_mcp_coverage.py finds in the real window: menu paths with " > "
+# (labels without "&" and without the "\t" shortcut, "…" written "..."), fnmatch patterns (*) for labels made of data
+# (asset names, engines, counts); controls by tooltip, else placeholder, else text, else object name,
+# else class; shortcuts by key;
+# gestures as Class.eventHandler; dialogs by class.
+
+# StudioController (controller.py): every public method
+
+[controller]
+# Queries
+find = { exclude = "internal", why = "resolves the asset path every operation takes (ASSET_NOT_FOUND / AMBIGUOUS_ASSET)" }
+has_unsaved_changes = { ops = ["project.info"], note = "project.info returns it as unsaved_changes" }
+project_info = "project.info"
+asset_summary = { ops = ["asset.list", "asset.get"], note = "the summary of each asset in their results" }
+asset_list = "asset.list"
+asset_get = "asset.get"
+layer_json = { exclude = "internal", why = "the JSON of a layer in timeline.get and the layer.* results" }
+timeline_get = "timeline.get"
+
+# Project
+new_project = "project.new"
+close_project = "project.close"
+open_project = "project.open"
+save_project = "project.save"
+preferences_get = "preferences.get"
+preferences_set = "preferences.set"
+
+# Engines
+preferred_engine = { exclude = "internal", why = "engine of a new project; the preference itself is preferences.get / engine.set_default" }
+no_engine_installed = { ops = ["engine.list"], note = "engine.list gives the state of every engine" }
+engine_list = "engine.list"
+engine_updates = "engine.updates"
+ignore_update = "engine.ignore_update"
+install_engine = "engine.install"
+update_engine = "engine.update"
+reload_engine = { exclude = "internal", why = "follows an engine install or change (engine.set, engine.install, engine.update)" }
+set_engine = "engine.set"
+set_default_engine = "engine.set_default"
+
+# Assets
+read_archives = { exclude = "internal", why = "the reading job of asset.import" }
+import_files = "asset.import"
+import_bytes = { ops = ["asset.import"], note = "asset.import with data_base64" }
+remove_asset = ["asset.remove", "custom.delete"]
+replace_asset = "asset.replace"
+rename_asset = ["asset.rename", "custom.rename"]
+set_visible = "asset.set_visible"
+set_reference_script = "asset.set_reference_script"
+export_asset_native = "asset.export_native"
+asset_formats = "asset.formats"
+export_asset = "asset.export"
+asset_thumbnail = "asset.thumbnail"
+apply_command_line = { exclude = "startup", why = "the --object / --animate options of main.py; custom.create and animation.set do the same" }
+modified_assets = { ops = ["asset.export_many", "project.export_package"], note = "only_modified / the package export" }
+asset_export_many = "asset.export_many"
+project_export_package = "project.export_package"
+
+# Player display, timeline, texts, custom objects, animations, templates
+set_success = "script.set_success"
+set_display = "player.set_display"
+layer_add = "layer.add"
+layer_update = "layer.update"
+layer_place = "layer.place"
+layer_fit = "layer.fit"
+layer_order = "layer.order"
+layer_remove = "layer.remove"
+layer_align_to_cut = "layer.align_to_cut"
+text_fonts = "text.fonts"
+text_check = "text.check"
+text_add = "text.add"
+text_update = "text.update"
+custom_create = "custom.create"
+custom_update = "custom.update"
+set_animation = "animation.set"
+animation_bind = "animation.bind"
+animation_unbind = "animation.unbind"
+set_swapped = "template.set_swapped"
+role_set = "role.set"
+
+# Squirrel scripts
+source_text = { exclude = "internal", why = "decodes the source of a script for script.get" }
+script_get = "script.get"
+script_set_source = "script.set_source"
+script_compile = "script.compile"
+script_decompile = "script.decompile"
+
+# Archive editing (edit/)
+archive_transaction = { exclude = "internal", why = "the transaction under archive.edit and texture.set (validate, repack, replace, undo)" }
+archive_edit = "archive.edit"
+asset_undo = "asset.undo"
+asset_restore_original = "asset.restore_original"
+archive_list_files = "archive.list_files"
+archive_summary = "archive.summary"
+archive_read_file = "archive.read_file"
+texture_get = "texture.get"
+texture_set = "texture.set"
+mesh_summary = "mesh.summary"
+
+# Render introspection (render_info.py)
+render_engine_resources = "render.engine_resources"
+render_default_get = "render.default_get"
+render_combiner_get = "render.combiner_get"
+render_atr_get = "render.atr_get"
+render_lut_get = "render.lut_get"
+render_gls_get = "render.gls_get"
+render_vertex_program_get = "render.vertex_program_get"
+render_material_inspect = "render.material_inspect"
+render_lighting_get = "render.lighting_get"
+
+# File exports
+archive_export_file = "archive.export_file"
+archive_extract = "archive.extract"
+texture_export = "texture.export"
+camera_export = "camera.export"
+animation_export = "animation.export"
+
+# Renders without a window
+offscreen = { exclude = "gpu", why = "the offscreen OpenGL context of the render operations" }
+render_pixels = { exclude = "internal", why = "the raw pixels under render.frame, render.contact_sheet and render.export_mp4" }
+render_frame = "render.frame"
+render_contact_sheet = "render.contact_sheet"
+frame_range = { exclude = "internal", why = "validates the start / end of render.export_mp4" }
+frame_warnings = { exclude = "internal", why = "the info.warnings of render.frame and render.contact_sheet" }
+export_mp4 = "render.export_mp4"
+
+# Jobs
+job_status = "job.status"
+job_wait = { ops = ["job.wait"], note = "the runner follows the job (progress) instead of blocking the owner thread" }
+job_cancel = "job.cancel"
+
+# PlayerState (player.py, controller.player): every public method
+
+[player]
+refresh = { exclude = "internal", why = "follows the assets and layers signals (frame count, cuts)" }
+reset = { exclude = "internal", why = "a new or opened project" }
+split_index = { ops = ["player.get", "timeline.get"], note = "the split of a frame is in their results" }
+cut_at = { ops = ["player.get", "camera.get"], note = "the cut of the current frame is in their results" }
+player_get = "player.get"
+seek = "player.seek"
+seek_timecode = { ops = ["player.seek"], note = "player.seek with timecode" }
+seek_split = { ops = ["player.seek"], note = "player.seek with split (and offset)" }
+step = "player.step"
+step_seconds = { ops = ["player.step"], note = "player.step with seconds" }
+go_start = "player.go_start"
+go_end = "player.go_end"
+play = "player.play"
+advance = "player.advance"
+pause = "player.pause"
+toggle = "player.toggle"
+tick = { exclude = "window-only", why = "the window's playback timer; player.advance moves a virtual clock headless" }
+set_speed = "player.set_speed"
+set_loop = "player.set_loop"
+
+# CameraState (player.py, controller.camera): every public method
+
+[camera]
+game_pose = { ops = ["camera.get"], note = "the pose of the game camera at the current frame" }
+camera_get = "camera.get"
+set_mode = "camera.set_mode"
+set_pose = "camera.set_pose"
+orbit = "camera.orbit"
+drag = { ops = ["camera.orbit"], note = "mouse drag in the window; camera.orbit d_yaw / d_pitch / pan" }
+wheel = { ops = ["camera.orbit"], note = "mouse wheel in the window; camera.orbit zoom_steps" }
+frame_all = "camera.frame_all"
+reset_free_view = { ops = ["camera.reset"], note = "camera.reset free" }
+reset = "camera.reset"
+project_reset = { exclude = "internal", why = "follows a new or opened project" }
+imported = { exclude = "internal", why = "follows an import (the first camera imported becomes the free view)" }
+list_game_cameras = "camera.list_game"
+
+# The menu bar of MainWindow
+
+[menus]
+"File > New" = "project.new"
+"File > Open..." = "project.open"
+"File > Save" = "project.save"
+"File > Save as..." = { ops = ["project.save"], note = "project.save with path" }
+"File > Export > .mp4..." = "render.export_mp4"
+"View > Assets" = { exclude = "window-only", why = "shows / hides the assets panel" }
+"View > Timeline" = { exclude = "window-only", why = "shows / hides the timeline panel" }
+"View > Frame all" = "camera.frame_all"
+"View > Reset game camera" = { ops = ["camera.reset"], note = "mode game" }
+"View > Reset free camera" = { ops = ["camera.reset"], note = "mode free" }
+"Options > Languages > Squirrel" = { ops = ["preferences.set"], note = "key squirrel" }
+"Options > Screenshot > Save to a file..." = { ops = ["preferences.set"], note = "key screenshot" }
+"Options > Screenshot > Copy to the clipboard" = { ops = ["preferences.set"], note = "key screenshot" }
+"Options > Home project > No home project" = { exclude = "informational", why = "shows the home project (preferences.get home_project)" }
+"Options > Home project > *.srp" = { exclude = "informational", why = "shows the home project (preferences.get home_project)" }
+"Options > Home project > * (missing)" = { exclude = "informational", why = "shows the home project (preferences.get home_project)" }
+"Options > Home project > Open at startup" = { ops = ["preferences.set"], note = "key home_enabled" }
+"Options > Home project > Choose..." = { ops = ["preferences.set"], note = "key home_project" }
+"Options > Home project > Use the current project" = { ops = ["preferences.set"], note = "key home_project" }
+"Options > Home project > Open the home project" = "project.open"
+"Options > Home project > Remove the home project" = { ops = ["preferences.set"], note = "key home_project, empty" }
+"Options > Default engine > *" = "engine.set_default"
+
+# Context menus (right click) of the assets panel, the timeline and the player
+
+[context_menus]
+# An asset card or package head
+"Asset > Open" = { exclude = "window-only", why = "the asset alone in its own window (AssetPlayer, ScriptEditor, ImageViewer: see [dialogs])" }
+"Asset > Edit text..." = "text.update"
+"Asset > Rename" = ["asset.rename", "custom.rename"]
+"Asset > Replace..." = "asset.replace"
+"Asset > Remove" = "asset.remove"
+"Asset > Remove (keeps its parts)" = "custom.delete"
+"Asset > Locked by *" = { exclude = "informational", why = "why the entries above are disabled (asset.get gives the lock)" }
+"Asset > Part of *" = { exclude = "informational", why = "why the entries above are disabled (asset.get gives the lock)" }
+"Asset > Export..." = ["asset.export", "asset.formats"]
+"Asset > Animation > None" = { ops = ["animation.set"], note = "without animation_path" }
+"Asset > Animation > *" = "animation.set"
+"Asset > Animation > Import an archive with animations (.pck, .xc)" = { exclude = "informational", why = "hint when the project has no animation" }
+"Asset > Animate > *" = "animation.set"
+"Asset > Animate > Group models into a custom object first (Ctrl+G)" = { exclude = "informational", why = "hint when nothing can be animated" }
+"Asset > Add to the timeline" = "layer.add"
+"Asset > Remove from the timeline" = "layer.remove"
+"Asset > Set as reference script" = "asset.set_reference_script"
+"Asset > Compile to .nutb" = "script.compile"
+"Asset > Decompile to .nut" = "script.decompile"
+# Several asset cards selected
+"Selection > Group as custom object..." = "custom.create"
+"Selection > Remove * assets" = "asset.remove"
+"Selection > Remove * of * assets (* locked)" = "asset.remove"
+# A picture in the timeline or in the player (MainWindow.layer_menu)
+"Layer > Visible" = { ops = ["layer.update"], note = "visible" }
+"Layer > Edit text..." = "text.update"
+"Layer > Bring forward" = { ops = ["layer.order"], note = "step 1" }
+"Layer > Send backward" = { ops = ["layer.order"], note = "step -1" }
+"Layer > Native size, centred" = "layer.fit"
+"Layer > Remove from the timeline" = "layer.remove"
+# The head of an asset track in the timeline
+"Track > Visible" = "asset.set_visible"
+"Track > Unbind" = "animation.unbind"
+
+# Buttons and other controls of the window (buttons, combo boxes, text fields, sliders)
+
+[buttons]
+"Game camera" = { ops = ["camera.set_mode"], note = "mode game" }
+"Free" = { ops = ["camera.set_mode"], note = "mode free" }
+"_success of the technique script (SkillFunc): the if (_success) / else it runs" = "script.set_success"
+"Outlines" = { ops = ["player.set_display"], note = "outlines" }
+"Fragment lighting" = { ops = ["player.set_display"], note = "lighting" }
+"Take a screenshot of the player" = { ops = ["render.frame"], note = "the window grabs its own view; render.frame draws the same frame offscreen" }
+"Go to start (Home)" = "player.go_start"
+"Back 10 s (J)" = { ops = ["player.step"], note = "seconds -10" }
+"Previous frame (←)" = { ops = ["player.step"], note = "frames -1" }
+"Play (Space)" = "player.toggle"
+"Pause (Space)" = "player.toggle"
+"Next frame (→)" = { ops = ["player.step"], note = "frames 1" }
+"Forward 10 s (L)" = { ops = ["player.step"], note = "seconds 10" }
+"Go to end (End)" = "player.go_end"
+"Loop playback" = "player.set_loop"
+"Playback speed" = "player.set_speed"
+"+ Import" = "asset.import"
+"A text drawn with a font of the game, to put in the timeline" = "text.add"
+"Draw the selected models together as one object, animated as one (Ctrl+G)" = "custom.create"
+"Rename" = ["asset.rename", "custom.rename"]
+"Remove" = "asset.remove"
+"Switch" = "template.set_swapped"
+"engine" = "engine.set"
+"Filter" = { exclude = "window-only", why = "filters the cards shown; asset.list (kind) and asset.get give the assets to an agent" }
+"QSlider" = { exclude = "window-only", why = "zoom of the timeline view" }
+"QToolButton" = { exclude = "window-only", why = "the clear button Qt adds to a text field" }
+
+# Keyboard shortcuts (QShortcut; the shortcuts of menu entries are covered by [menus])
+
+[shortcuts]
+"Space" = "player.toggle"
+"Left" = { ops = ["player.step"], note = "frames -1" }
+"Right" = { ops = ["player.step"], note = "frames 1" }
+"J" = { ops = ["player.step"], note = "seconds -10" }
+"L" = { ops = ["player.step"], note = "seconds 10" }
+"Home" = "player.go_start"
+"End" = "player.go_end"
+"F2" = ["asset.rename", "custom.rename"]
+"Del" = "asset.remove"
+"Return" = { exclude = "window-only", why = "opens the selected asset in its own window (see [dialogs])" }
+"Enter" = { exclude = "window-only", why = "opens the selected asset in its own window (see [dialogs])" }
+"Ctrl+G" = "custom.create"
+"Ctrl+A" = { exclude = "window-only", why = "selects every asset card" }
+
+# Mouse, keyboard and drag-and-drop handlers of the widgets (viewer.py, asset_windows.py, text_dialog.py)
+
+[gestures]
+"GLView.mousePressEvent" = { ops = ["camera.set_mode"], note = "the first gesture in game mode goes free (keep_view)" }
+"GLView.mouseMoveEvent" = { ops = ["camera.orbit"], note = "drag: d_yaw / d_pitch, right button: pan" }
+"GLView.mouseReleaseEvent" = { exclude = "window-only", why = "ends a drag" }
+"GLView.contextMenuEvent" = { exclude = "window-only", why = "swallows the right click (it pans)" }
+"GLView.wheelEvent" = { ops = ["camera.orbit"], note = "zoom_steps" }
+"LayerEditor.mousePressEvent" = { exclude = "window-only", why = "selects a picture, or starts a camera gesture" }
+"LayerEditor.mouseMoveEvent" = { ops = ["layer.update", "layer.place", "camera.orbit"], note = "drags a picture (x, y, width, height) or the camera" }
+"LayerEditor.mouseReleaseEvent" = { exclude = "window-only", why = "ends a drag" }
+"LayerEditor.wheelEvent" = { ops = ["camera.orbit"], note = "zoom_steps" }
+"LayerEditor.contextMenuEvent" = { exclude = "window-only", why = "opens the Layer menu (see [context_menus])" }
+"LayerEditor.keyPressEvent" = { ops = ["layer.remove"], note = "Del / Backspace on the selected picture" }
+"Tile.mousePressEvent" = { exclude = "window-only", why = "selection of asset cards" }
+"Tile.mouseMoveEvent" = { exclude = "window-only", why = "starts dragging a card (see the drop handlers)" }
+"Tile.mouseReleaseEvent" = { exclude = "window-only", why = "ends a click" }
+"Tile.mouseDoubleClickEvent" = { exclude = "window-only", why = "opens the asset in its own window (see [dialogs])" }
+"Tile.contextMenuEvent" = { exclude = "window-only", why = "opens the Asset menu (see [context_menus])" }
+"Tile.dragEnterEvent" = { exclude = "window-only", why = "accepts a drop (see Tile.dropEvent)" }
+"Tile.dropEvent" = { ops = ["animation.set", "asset.import"], note = "an animation dropped on an object (or the reverse), files dropped" }
+"RenameEdit.keyPressEvent" = { exclude = "window-only", why = "Escape cancels the rename; Enter commits it through asset.rename" }
+"FolderHead.mousePressEvent" = { exclude = "window-only", why = "selects and folds / unfolds a package" }
+"FolderHead.contextMenuEvent" = { exclude = "window-only", why = "opens the Asset menu (see [context_menus])" }
+"TimelineCanvas.mousePressEvent" = { ops = ["player.seek", "layer.update", "asset.set_visible"], note = "click: seek; on a clip: start a drag; on an eye: visibility" }
+"TimelineCanvas.mouseMoveEvent" = { ops = ["layer.update", "player.seek"], note = "drag a clip (start) or its ends (duration), scrub" }
+"TimelineCanvas.mouseReleaseEvent" = { exclude = "window-only", why = "ends a drag" }
+"TimelineCanvas.keyPressEvent" = { ops = ["layer.remove"], note = "Del / Backspace on the selected picture" }
+"TimelineCanvas.dragEnterEvent" = { exclude = "window-only", why = "accepts a picture card (see TimelineCanvas.dropEvent)" }
+"TimelineCanvas.dragMoveEvent" = { exclude = "window-only", why = "accepts a picture card (see TimelineCanvas.dropEvent)" }
+"TimelineCanvas.dropEvent" = { ops = ["layer.add"], note = "start = the frame under the mouse" }
+"TimelineCanvas.contextMenuEvent" = { exclude = "window-only", why = "opens the Layer or Track menu (see [context_menus])" }
+"TimelineCanvas.wheelEvent" = { exclude = "window-only", why = "zooms / scrolls the timeline view" }
+"MainWindow.dragEnterEvent" = { exclude = "window-only", why = "accepts files (see MainWindow.dropEvent)" }
+"MainWindow.dragMoveEvent" = { exclude = "window-only", why = "accepts files (see MainWindow.dropEvent)" }
+"MainWindow.dropEvent" = ["project.open", "asset.import"]
+"RenderView.mousePressEvent" = { exclude = "window-only", why = "camera of the asset preview window" }
+"RenderView.mouseMoveEvent" = { exclude = "window-only", why = "camera of the asset preview window" }
+"RenderView.mouseReleaseEvent" = { exclude = "window-only", why = "camera of the asset preview window" }
+"RenderView.wheelEvent" = { exclude = "window-only", why = "camera of the asset preview window" }
+"ColorWheel.mousePressEvent" = { exclude = "window-only", why = "picks the color of the text dialog (text.add / text.update color)" }
+"ColorWheel.mouseMoveEvent" = { exclude = "window-only", why = "picks the color of the text dialog (text.add / text.update color)" }
+"ValueSlider.mousePressEvent" = { exclude = "window-only", why = "picks the color of the text dialog (text.add / text.update color)" }
+"ValueSlider.mouseMoveEvent" = { exclude = "window-only", why = "picks the color of the text dialog (text.add / text.update color)" }
+
+# Dialogs and secondary windows (QDialog classes of viewer.py, asset_windows.py, text_dialog.py)
+
+[dialogs]
+FirstEngineDialog = { ops = ["engine.set_default"], note = "first start: the default engine, installed" }
+AssetPlayer = { ops = ["render.frame", "render.contact_sheet"], note = "an asset alone in its window; an agent renders the project's frames" }
+ScriptEditor = ["script.get", "script.set_source"]
+ImageViewer = ["texture.get", "asset.thumbnail"]
+TextDialog = ["text.add", "text.update", "text.fonts", "text.check"]
+
+# Formats the editing library writes (edit.WRITABLE): their round-trip tests (tests/<file>::<function>) and their
+# public page (a docs topic under studio_mcp/docs/formats/)
+
+[formats]
+mesh = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_mesh"], doc = "formats/xmpr" }
+texture = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_texture_material_and_others"], doc = "formats/imgc" }
+"render state" = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_texture_material_and_others"], doc = "formats/atr" }
+lighting = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_texture_material_and_others"], doc = "formats/mtr" }
+combiner = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_docs.py::test_format_examples_run_on_the_fixtures"], doc = "formats/cmb" }
+lut = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_docs.py::test_format_examples_run_on_the_fixtures"], doc = "formats/lut" }
+"shader binary" = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_docs.py::test_format_examples_run_on_the_fixtures"], doc = "formats/shdc" }
+outline = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_docs.py::test_format_examples_run_on_the_fixtures"], doc = "formats/xcsl" }
+"texture projection" = { tests = ["tests/test_edit.py::test_round_trip"], doc = "formats/txp" }
+property = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_texture_material_and_others"], doc = "formats/cmn" }
+animation = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_animation_split_and_camera"], doc = "formats/animation" }
+split = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_animation_split_and_camera"], doc = "formats/animation" }
+camera = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_animation_split_and_camera"], doc = "formats/xcma" }
