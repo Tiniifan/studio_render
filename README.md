@@ -40,6 +40,9 @@ Import files with *+ Import* or drag-and-drop them onto the window. A model show
 (skeleton, animation, cameras, light, images, script) show their icon.
 
 * Right-click: *Rename* (`F2`), *Replace…* (another file takes its place), *Remove* (`Del`).
+* Right-click a model > *Map*: labels it as the stadium, drawn before the other models (only one map per
+  project: labelling another asset moves the label). Without it, the meshes of a stadium queued after the
+  characters can cover their outlines.
 * Double-click: open the asset alone (a model or a custom object, with its own animations), the script editor or the
   image. The window of a model can also play another animation archive of the project, or one split of its animation;
   agents render the same view with `asset preview` / `asset_preview`.
