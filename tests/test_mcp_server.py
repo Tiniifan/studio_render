@@ -198,10 +198,10 @@ def test_instance_files(http_server, tmp_path, monkeypatch):
     folder = tmp_path / "instances"
     monkeypatch.setenv("STUDIO_RENDER_INSTANCES", str(folder))
     assert instances.list_instances() == []
-    instances.write_instance(instances.WINDOW, "window-1", http, "C:/projects/a.srp")
+    instances.write_instance(instances.WINDOW, "window-1", http, "path/to/a.srp")
     (data,) = instances.list_instances()
     assert data["port"] == http.port and data["token"] == http.token and data["pid"] == os.getpid()
-    assert data["url"] == http.url and data["project"] == "C:/projects/a.srp" and data["kind"] == "window"
+    assert data["url"] == http.url and data["project"] == "path/to/a.srp" and data["kind"] == "window"
     assert "token" not in instances.public(data)
     # The file of a dead process is ignored and removed
     dead = dict(data, pid=999999999)
@@ -240,8 +240,8 @@ def test_http_resources_prompts_and_editing(http_server):
             assert set(prompts) == {"make_technique_preview", "retime_layers", "edit_mesh_geometry", "debug_material"}
             assert [a.name for a in prompts["edit_mesh_geometry"].arguments if a.required] == ["asset", "change"]
             assert [a.name for a in prompts["make_technique_preview"].arguments if a.required] == ["archives"]
-            message = await client.get_prompt("make_technique_preview", {"archives": "C:/a.xc"})
-            assert message.messages[0].role == "user" and "C:/a.xc" in message.messages[0].content.text
+            message = await client.get_prompt("make_technique_preview", {"archives": "path/to/a.xc"})
+            assert message.messages[0].role == "user" and "path/to/a.xc" in message.messages[0].content.text
             with pytest.raises(Exception):
                 await client.get_prompt("make_technique_preview", {})
 

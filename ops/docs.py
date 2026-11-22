@@ -1,6 +1,6 @@
-"""The documents for the agent: the .md files of studio_mcp/docs; "operations" and "editing", generated when they are
-read (from the registry and from the docstrings of the editing library: they never go stale). Only documents shipped
-with studio_render are served."""
+"""The documents for the agent: the .md files of studio_mcp/docs and of its sub-folders (studio_mcp/docs/formats/xmpr.md
+is the topic "formats/xmpr"); "operations" and "editing", generated when they are read (from the registry and from
+the docstrings of the editing library: they never go stale). Only documents shipped with studio_render are served."""
 import os
 import re
 
@@ -12,16 +12,33 @@ GENERATED = {"operations": "Every operation (MCP tool and console command) with 
                            "prompts, generated from the registry.",
              "editing": "Editing the files of an archive with archive_edit: the guide, examples and the API reference "
                         "of the editing library."}
-ORDER = ("guide", "operations", "editing", "console", "rendering")
+ORDER = ("guide", "operations", "editing", "console", "rendering", "formats")
+# The topics of a sub-folder come after the main ones, in this order (the others alphabetically after them)
+SUB_ORDER = {"formats": ("xpck", "res", "xmpr", "mbn", "imgc", "txp", "cmn", "atr", "mtr", "cmb", "lut", "shdc", "xcsl",
+                         "animation", "xcma", "compression")}
+
+
+def _rank(topic):
+    folder, _, name = topic.rpartition("/")
+    if not folder:
+        return (0, ORDER.index(topic) if topic in ORDER else len(ORDER), "", topic)
+    order = SUB_ORDER.get(folder, ())
+    return (1, folder, order.index(name) if name in order else len(order), name)
 
 
 def topics():
-    """{topic: path (None for a generated one)} of the documents: the .md files of studio_mcp/docs and GENERATED."""
+    """{topic: path (None for a generated one)} of the documents: the .md files of studio_mcp/docs, those of its
+    sub-folders ("formats/xmpr"), and GENERATED; the main topics first."""
     found = {name: None for name in GENERATED}
     if os.path.isdir(FOLDER):
-        found.update({name[:-3]: os.path.join(FOLDER, name) for name in os.listdir(FOLDER) if name.endswith(".md")})
-    ranked = sorted(found, key=lambda topic: (ORDER.index(topic) if topic in ORDER else len(ORDER), topic))
-    return {topic: found[topic] for topic in ranked}
+        for name in os.listdir(FOLDER):
+            path = os.path.join(FOLDER, name)
+            if name.endswith(".md") and os.path.isfile(path):
+                found[name[:-3]] = path
+            elif os.path.isdir(path) and re.fullmatch(r"[a-z][a-z0-9_]*", name):
+                found.update({f"{name}/{item[:-3]}": os.path.join(path, item) for item in os.listdir(path)
+                              if item.endswith(".md") and os.path.isfile(os.path.join(path, item))})
+    return {topic: found[topic] for topic in sorted(found, key=_rank)}
 
 
 def summary(path):
@@ -104,7 +121,9 @@ def docs_list(ctl: StudioController) -> dict:
 def docs_read(ctl: StudioController, topic: str = "guide") -> str:
     """A document about studio_render, in Markdown: guide (start here: vocabulary, coordinates, workflows, errors),
     operations (every operation and its parameters), editing (archive_edit and the editing library), console,
-    rendering. Errors: DOC_NOT_FOUND.
+    rendering, formats (the files of a Level-5 archive and how they reference each other) and formats/<name> (one
+    format: formats/xmpr for meshes, formats/imgc for textures, formats/atr... read it before editing those files).
+    Errors: DOC_NOT_FOUND.
 
     Args:
         topic: name of the document (see docs_list).
@@ -120,5 +139,6 @@ def guide_resource(ctl: StudioController) -> str:
 
 @resource("studio-render://docs/{topic}", "docs", mime_type="text/markdown")
 def docs_resource(ctl: StudioController, topic: str) -> str:
-    """A document about studio_render (see docs_list): studio-render://docs/operations, ://docs/rendering..."""
+    """A document about studio_render (see docs_list): studio-render://docs/operations, ://docs/rendering,
+    ://docs/formats/xmpr..."""
     return read(topic)

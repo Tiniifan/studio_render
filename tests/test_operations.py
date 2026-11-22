@@ -421,8 +421,8 @@ def test_prompts():
     assert "archive_edit" in ops.REGISTRY.prompt("edit_mesh_geometry").render({"asset": "a.xc", "change": "up"})
     assert "mesh_summary" in ops.REGISTRY.prompt("debug_material").render({"asset": "a.xc"})
     text = ops.REGISTRY.prompt("make_technique_preview").render(
-        {"archives": "C:/a.xc; C:/b.xv", "engine": "IE5", "text": "Ocean Birth", "output": "C:/o.mp4"})
-    assert "'C:/a.xc', 'C:/b.xv'" in text and "IE5" in text and "Ocean Birth" in text and "render_export_mp4" in text
+        {"archives": "path/to/a.xc; path/to/b.xv", "engine": "IE5", "text": "Ocean Birth", "output": "path/to/o.mp4"})
+    assert "'path/to/a.xc', 'path/to/b.xv'" in text and "IE5" in text and "Ocean Birth" in text and "render_export_mp4" in text
     assert "layer_align_to_cut" in ops.REGISTRY.prompt("retime_layers").render({})
     with pytest.raises(ControllerError) as caught:
         ops.REGISTRY.prompt("make_technique_preview").render({})

@@ -7,7 +7,7 @@ The console runs the same operations as the MCP server, one command per operatio
 ## Arguments
 
 * Every parameter is an option `--name` (`-` for `_`): `--discard-changes`, `--frame 12`, `--asset-path title.text`.
-* The first parameter is also positional when it is a string: `project open C:/p/a.srp`, `docs read guide`, `job status job-3`.
+* The first parameter is also positional when it is a string: `project open /path/to/a.srp`, `docs read guide`, `job status job-3`.
 * Booleans: `--flag` / `--no-flag`. Lists (members, points, frames): several values, `--members head.xc body.xc`, `--location 0 -10 50`. Other types: a JSON value.
 * `--args '{"frames": [0, 30, 60]}'` passes arguments as one JSON object (the options win over it).
 * A parameter not given keeps the operation's default.
@@ -28,8 +28,8 @@ A command acts on one target; it is never guessed.
 ## Sessions
 
 ```
-studio_render_cli session start --project C:/p/ocean.srp --name ocean      # or without --project: an empty project
-studio_render_cli --session ocean asset import --paths C:/dump/cp0008a.xc
+studio_render_cli session start --project /path/to/ocean.srp --name ocean      # or without --project: an empty project
+studio_render_cli --session ocean asset import --paths /path/to/cp0008a.xc
 studio_render_cli --session ocean render frame --frame 30 --out f30.png
 studio_render_cli --session ocean project save
 studio_render_cli session list                                               # sessions and windows
@@ -62,18 +62,20 @@ studio_render_cli session stop --all --kill
 
 ## Examples
 
+`/path/to/...` stands for an absolute path of your machine: give absolute paths to a session or a window, which do not run in your working folder.
+
 ```
 studio_render_cli docs read guide
 studio_render_cli engine list
 studio_render_cli session start --name t
 studio_render_cli --session t project new --engine IE4 --discard-changes
-studio_render_cli --session t asset import --paths C:/dump/b000002.xc C:/dump/whs0096_aa1.xc C:/dump/whs0096_cam.xv
+studio_render_cli --session t asset import --paths /path/to/b000002.xc /path/to/whs0096_aa1.xc /path/to/whs0096_cam.xv
 studio_render_cli --session t custom create player --members b000002.xc
 studio_render_cli --session t animation bind --animation-path whs0096_aa1.xc --target-path player
 studio_render_cli --session t text add "Ocean Birth" --add-to-timeline
 studio_render_cli --session t layer place --asset-path "Ocean Birth.text" --anchor bottom --margin 12
 studio_render_cli --session t render contact-sheet --step 20 --out sheet.png
-studio_render_cli --session t project save C:/p/ocean.srp
-studio_render_cli --session t render export-mp4 C:/p/ocean.mp4
+studio_render_cli --session t project save /path/to/ocean.srp
+studio_render_cli --session t render export-mp4 /path/to/ocean.mp4
 studio_render_cli session stop t
 ```

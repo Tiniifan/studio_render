@@ -44,8 +44,9 @@ Start by calling docs_read("guide"): it explains the vocabulary (project, asset,
 engine...), the workflow and the conventions (30 fps frames, 400x240 3DS screen). Assets are designated by their \
 path (asset_list). Long operations (installing an engine, exporting) run as jobs: job_status, job_wait, job_cancel. \
 Errors come as {code, message, details}. Check your work with render_frame or render_contact_sheet, which return \
-images. docs_read("operations") is the reference of every operation; the resources (studio-render://project, \
-://assets, ://timeline, ://player, ://camera, ://engines) give the state."""
+images. docs_read("operations") is the reference of every operation; docs_read("formats") and its pages \
+(formats/xmpr, formats/imgc...) describe the files of a Level-5 archive, read them before archive_edit. The \
+resources (studio-render://project, ://assets, ://timeline, ://player, ://camera, ://engines) give the state."""
 
 
 def tool_of(op):

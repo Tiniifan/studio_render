@@ -5,7 +5,7 @@ options. help --json gives the whole catalog. The built-in commands: help, sessi
 
 Arguments of a command (the same rule for every operation):
 * every parameter is an option --name (with "-" for "_"): --discard-changes, --frame 12;
-* the first parameter is also positional when its type is str (or str | None): "project open C:/a.srp",
+* the first parameter is also positional when its type is str (or str | None): "project open /path/to/a.srp",
   "docs read guide", "job status job-3". It is given one way or the other, not both;
 * bool: --flag / --no-flag; int, float, str: one value; Literal: one of its values; list: one or more values;
   any other type: a JSON value. --args '{"name": value}' gives arguments as JSON (merged under the options);

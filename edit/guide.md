@@ -12,6 +12,8 @@ Decode a file (`archive.mesh(0)`, `archive.texture("name")`, `archive.material("
 object that is not saved changes nothing. `print` what you want to read back, briefly. Every file can also be read and
 replaced as bytes (`archive.raw(name)`, `archive.set_raw(name, data)`).
 
+**Read the format first**: `docs_read("formats")` explains what each file of an archive holds and how the files reference each other (RES.bin, the numbering of the `.xi` / `.atr` / `.mtr` files, `CMR.bin`). Each format has its page, with its fields, units, bounds, constraints and examples: read `docs_read("formats/xmpr")` before editing meshes, `formats/imgc` before textures, `formats/atr` and `formats/mtr` before materials, `formats/animation` before animations and splits, `formats/xcma` before cameras, `formats/compression` for the export options (`docs_list` lists every page).
+
 After the script, `validate` re-reads every changed file with studio_eleven's readers, reads the whole archive with
 studio_render's reader and runs the addon's checks. With no error and `commit` true, the archive is packed again and
 takes the place of the asset under the same name: the window redraws it, its bindings, custom objects, lock and role

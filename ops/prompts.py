@@ -79,7 +79,8 @@ def edit_mesh_geometry(asset: str, change: str, mesh: str = "") -> str:
     return "\n".join([
         f"Edit the geometry of {target} of {asset} in studio_render: {change}.",
         "",
-        "1. docs_read(\"editing\") if you have not: the Mesh fields and the examples.",
+        "1. docs_read(\"editing\") if you have not: the Mesh fields and the examples; docs_read(\"formats/xmpr\") "
+        "for the mesh format (24 bones at most, skinned / rigid render programs, what saving does).",
         f"2. mesh_summary({{\"asset_path\": {asset!r}}}) (or archive_summary): vertices, triangles, bounds, bones, "
         "material. Units are those of the file; y is up.",
         "3. render_frame (camera_frame_all first if the mesh is not in view) to see it before the change.",
@@ -115,7 +116,8 @@ def debug_material(asset: str, mesh: str = "") -> str:
         ".atr / .mtr for the whole state; texture_get to look at a texture.",
         "3. render_frame to see the problem; the validation warnings of a dry run (archive_edit with commit false and "
         "an empty change such as print(archive.material(0).resolved())) tell an unknown render program or a skinned / "
-        "rigid mismatch.",
+        "rigid mismatch. docs_read(\"formats/atr\") (render state), \"formats/mtr\" (lighting), \"formats/imgc\" "
+        "(textures and pixel formats), \"formats/cmb\" (combiners) explain the fields.",
         "4. Try a fix with archive_edit (render state through archive.material(...).atr + save_material, a texture "
         "with save_texture, mesh fields with save_mesh), commit true and render true; asset_undo when it does not help.",
         "",
