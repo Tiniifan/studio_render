@@ -2816,12 +2816,14 @@ class StudioController:
         view_at.follow = bool(follow)
         return view_at
 
-    def _preview_pixels(self, offscreen, preview, view_at, frame, width, height, background, outlines, lighting):
+    def _preview_pixels(self, offscreen, preview, view_at, frame, width, height, background, outlines, lighting,
+                        antialias=True):
         view = view_at(frame, width, height)
         try:
             return offscreen.render(preview.scene, view, frame, width, height, background=background,
                                     outlines=self.outlines if outlines is None else bool(outlines),
-                                    lighting=self.lighting if lighting is None else bool(lighting))
+                                    lighting=self.lighting if lighting is None else bool(lighting),
+                                    samples=None if antialias else 0)
         except Exception as error:
             traceback.print_exc()
             raise ControllerError("RENDER_FAILED", f"Frame {frame} of {preview.asset.name} could not be drawn: {error}",
@@ -2834,11 +2836,13 @@ class StudioController:
 
     def asset_preview_render(self, path, frame=None, animation=None, split=None, width=800, height=480, yaw=None,
                              pitch=None, distance=None, target=None, fov=None, follow=None, framing="clip",
-                             background=None, outlines=None, lighting=None):
+                             background=None, outlines=None, lighting=None, antialias=True):
         """A frame of one asset alone (see asset_preview), drawn without a window, as the asset window draws it; the
         project, the player and its camera do not change. frame None: the frame where the most meshes are drawn (the
         one the window opens on); a frame outside [0, last_frame] draws the nearest one, with a warning. The camera:
         see _preview_camera; background "#rrggbb"; outlines and lighting as the player draws them when None.
+        antialias False draws without multisampling (as render_frame): the only way to get the same pixels from the
+        same scene every time, the resolve of the multisampled image may change a few edge pixels by 1 level.
 
         Returns (PNG bytes, info {asset, animation, split, frame, last_frame, width, height, follow, camera
         (yaw, pitch, distance, target, eye, fov...), warnings?})."""
@@ -2851,7 +2855,7 @@ class StudioController:
         frame = preview.busiest_frame() if frame is None else preview.clamp(number(frame, "frame"))
         try:
             pixels = self._preview_pixels(self.offscreen(), preview, view_at, frame, width, height, background,
-                                          outlines, lighting)
+                                          outlines, lighting, antialias)
         finally:
             self._release_offscreen()
         stream = io.BytesIO()

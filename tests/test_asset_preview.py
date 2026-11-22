@@ -119,8 +119,10 @@ def test_preview_render(effects):
     _, far = controller.asset_preview_render(EFFECT, frame=900, width=40, height=24)
     assert far["frame"] == 234 and "outside the animation" in far["warnings"][0]
 
-    # A split plays from its start: its frame 0 is frame 63 of the whole animation
-    camera = {"yaw": 20, "pitch": 10, "distance": 60, "target": [0, 0, 0]}
+    # A split plays from its start: its frame 0 is frame 63 of the whole animation. Drawn without multisampling: the
+    # resolve of a multisampled image may change a few edge pixels by 1 level from one draw of the same scene to the
+    # next, so only single-sampled images are equal pixel for pixel
+    camera = {"yaw": 20, "pitch": 10, "distance": 60, "target": [0, 0, 0], "antialias": False}
     split = controller.asset_preview_render(SPLIT_EFFECT, frame=0, split="02", width=120, height=72, **camera)
     whole = controller.asset_preview_render(SPLIT_EFFECT, frame=63, width=120, height=72, **camera)
     assert split[1]["split"] == "02" and split[1]["last_frame"] == 43
@@ -293,7 +295,7 @@ def test_preview_follows_an_edit(fixtures, engine, controller):
     """An archive edited (archive_edit) is previewed as edited at once: the recipe "edit a mesh, check it alone"."""
     path = controller.import_files([fixtures.path("model")])["added"][0]
     controller.preferences_set("allow_scripts", True)
-    camera = {"frame": 0, "width": 120, "height": 72}
+    camera = {"frame": 0, "width": 120, "height": 72, "antialias": False}   # equal pixels: see test_preview_render
     before, info = controller.asset_preview_render(path, **camera)
     fixed = {key: info["camera"][key] for key in ("yaw", "pitch", "distance", "target")}
     assert np.array_equal(_pixels(controller.asset_preview_render(path, **camera, **fixed)[0]), _pixels(before))
