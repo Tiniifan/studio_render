@@ -174,9 +174,15 @@ def test_assets_and_layers(controller, tmp_path):
     assert call(controller, "asset.rename", path="blue.png", new_name="sky.png")["path"] == "sky.png"
     assert call(controller, "asset.set_visible", path="sky.png", visible=False)["visible"] is False
     assert _image(call(controller, "asset.thumbnail", path="red.png")).size == (250, 150)
-    exported = call(controller, "asset.export", path="red.png", dest=str(tmp_path))
+    exported = call(controller, "asset.export_native", path="red.png", dest=str(tmp_path))
     assert os.path.getsize(exported["path"]) == exported["size"]
-    refused(controller, "asset.export", "FILE_EXISTS", path="red.png", dest=str(tmp_path))
+    refused(controller, "asset.export_native", "FILE_EXISTS", path="red.png", dest=str(tmp_path))
+    assert call(controller, "asset.formats", path="red.png")["formats"] == ["png"]
+    converted = call(controller, "asset.export", path="red.png", dest=str(tmp_path / "red_copy.png"))
+    assert converted["files"] == [str(tmp_path / "red_copy.png")] and converted["format"] == "png"
+    assert Image.open(converted["path"]).size == (40, 20)
+    refused(controller, "asset.export", "FORMAT_NOT_SUPPORTED", path="red.png", format="obj")
+    refused(controller, "asset.export", "INVALID_ARGUMENT", path="red.png", format="tga")
     replaced = call(controller, "asset.replace", path="sky.png", data_base64=_b64(_png(80, 40)))
     assert replaced["asset"]["path"] == "sky.png"
     refused(controller, "asset.replace", "INVALID_ARGUMENT", path="sky.png")

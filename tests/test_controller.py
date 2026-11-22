@@ -299,13 +299,13 @@ def test_replace_asset(controller, events, tmp_path):
 def test_export_asset(controller, tmp_path):
     data = _png()
     controller.import_bytes("red.png", data)
-    result = controller.export_asset("red.png", str(tmp_path))
+    result = controller.export_asset_native("red.png", str(tmp_path))
     assert result["path"] == str(tmp_path / "red.png") and result["size"] == len(data)
     assert (tmp_path / "red.png").read_bytes() == data
-    _code("FILE_EXISTS", controller.export_asset, "red.png", str(tmp_path / "red.png"))
-    assert controller.export_asset("red.png", str(tmp_path / "red.png"), overwrite=True)["size"] == len(data)
-    _code("EXPORT_FAILED", controller.export_asset, "red.png", str(tmp_path / "no_folder" / "red.png"))
-    _code("ASSET_NOT_FOUND", controller.export_asset, "nope.png", str(tmp_path))
+    _code("FILE_EXISTS", controller.export_asset_native, "red.png", str(tmp_path / "red.png"))
+    assert controller.export_asset_native("red.png", str(tmp_path / "red.png"), overwrite=True)["size"] == len(data)
+    _code("EXPORT_FAILED", controller.export_asset_native, "red.png", str(tmp_path / "no_folder" / "red.png"))
+    _code("ASSET_NOT_FOUND", controller.export_asset_native, "nope.png", str(tmp_path))
 
 
 def test_save_project(controller, events, tmp_path):
@@ -491,7 +491,7 @@ def test_import_archives(fixtures, engine, preferences, tmp_path):
     second = controller.import_bytes("model.xc", fixtures.read("model"))
     assert second["added"] == ["model_2.xc"]
     controller.project.create_custom("pair", [controller.project.find("model.xc"), controller.project.find("model_2.xc")])
-    _code("NOT_EXPORTABLE", controller.export_asset, "pair", str(tmp_path))
+    _code("NOT_EXPORTABLE", controller.export_asset_native, "pair", str(tmp_path))
     assert controller.asset_get("pair")["members"] == ["model.xc", "model_2.xc"]
 
     events.clear()

@@ -22,13 +22,16 @@ import itertools
 import math
 import os
 import re
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import traceback
 
 import assets as assets_module
 import eleven
+import export as export_module
 import images
 import model as model_module
 import project as project_module
@@ -981,9 +984,9 @@ class StudioController:
         self.assets_changed.emit(AssetsChange("reference"))
         return self.project_info()
 
-    def export_asset(self, path, dest, overwrite=False):
+    def export_asset_native(self, path, dest, overwrite=False):
         """Writes the file of an asset as it is saved (a package packed again, a .nutb compiled) to dest, a file or
-        an existing folder."""
+        an existing folder (export_asset converts it to a common format instead)."""
         asset = self.find(path)
         if asset.kind == assets_module.CUSTOM:
             raise ControllerError("NOT_EXPORTABLE", f"{asset.name} is a custom object, it has no file.", path=asset.path)
@@ -1001,6 +1004,111 @@ class StudioController:
             traceback.print_exc()
             raise ControllerError("EXPORT_FAILED", f"{asset.name} could not be written to {dest}: {error}", path=dest)
         return {"path": os.path.abspath(dest), "size": len(data)}
+
+    def asset_formats(self, path):
+        """The common formats an asset converts to (export_asset), without the dot, the first one being the default:
+        dae/fbx/obj for a model or a custom object, dae/fbx for a skeleton, png for a picture, a text or an image
+        archive, none for the others (packages, animations, cameras, scripts)."""
+        asset = self._get(path)
+        return {"asset": asset.path, "kind": asset.kind,
+                "formats": [extension[1:] for extension in export_module.asset_formats(asset)]}
+
+    def export_asset(self, path, dest=None, format=None, overwrite=False):
+        """Converts an asset to a common format (export/): a model or a skeleton to .dae / .fbx / .obj with its
+        textures as .png next to it, a picture, a text or an image archive to .png (one file per image).
+
+        format: dae, fbx, obj or png; by default the extension of dest, or the first format of the asset. dest: the
+        file to write, an existing folder (the file is named after the asset), or None for a new temporary folder.
+        FILE_EXISTS when one of the files to write is already there (unless overwrite). Returns {asset, format, path
+        (the main file), folder, files (every file written, the main one first), temporary (the folder was made)}."""
+        asset = self._get(path)
+        offered = export_module.asset_formats(asset)
+        if not offered:
+            raise ControllerError("NOT_EXPORTABLE", f"{asset.name} has nothing to convert (a {asset.kind}): only "
+                                  f"models, skeletons, custom objects, pictures and texts do.", path=asset.path,
+                                  kind=asset.kind)
+        supported = [extension[1:] for extension in offered]
+        extension = os.path.splitext(dest)[1].lower() if dest and not os.path.isdir(dest) else ""
+        if format is not None:
+            format = str(format).lower().lstrip(".")
+            if extension and extension != "." + format:
+                raise ControllerError("INVALID_ARGUMENT", f"dest ends with {extension} but format is {format}.",
+                                      dest=dest, format=format)
+        else:
+            format = extension[1:] if extension else supported[0]
+        if format not in supported:
+            raise ControllerError("FORMAT_NOT_SUPPORTED", f"{asset.name} cannot be exported as .{format}: use "
+                                  f"{', '.join(supported)}.", path=asset.path, format=format, supported=supported)
+        temporary = dest is None
+        if temporary:
+            dest = tempfile.mkdtemp(prefix="studio_render_export_")
+        if os.path.isdir(dest):
+            dest = os.path.join(dest, export_module.file_name(asset.stem, "export") + "." + format)
+        elif not extension:
+            dest += "." + format
+        dest = os.path.abspath(dest)
+        folder = os.path.dirname(dest)
+        if not os.path.isdir(folder):
+            raise ControllerError("EXPORT_FAILED", f"The folder {folder} does not exist.", path=dest)
+        try:
+            planned, write = self._export_plan(asset, offered, dest)
+            existing = [file for file in planned if os.path.exists(file)]
+            if existing and not overwrite:
+                raise ControllerError("FILE_EXISTS", f"{existing[0]} already exists.", path=existing[0],
+                                      files=existing)
+            written = [os.path.abspath(file) for file in write()]
+        except ControllerError:
+            raise
+        except export_module.ExportError as error:
+            raise ControllerError("EXPORT_FAILED", f"{asset.name} could not be exported: {error}.", path=dest)
+        except Exception as error:
+            traceback.print_exc()
+            raise ControllerError("EXPORT_FAILED", f"{asset.name} could not be exported: {error}", path=dest)
+        others = sum(1 for file in written[1:] if file.lower().endswith(".png"))
+        noun = "image" if format == "png" else "texture"
+        extra = f" (+ {others} {noun}{'s' if others > 1 else ''})" if others else ""
+        self.toast.emit(f"{bold(asset.name)} exported to {bold(os.path.basename(dest))}{extra}")
+        return {"asset": asset.path, "format": format, "path": written[0], "folder": folder, "files": written,
+                "temporary": temporary}
+
+    @staticmethod
+    def _export_plan(asset, offered, dest):
+        """(the files an export writes, a function writing them that returns their paths)."""
+        if asset.is_picture:
+            return [dest], lambda: export_module.export_picture(asset.image, dest)
+        if offered == export_module.PICTURE_FORMATS:
+            # Image archive: its file names are only known once written, in a folder of its own first
+            stage = tempfile.mkdtemp(prefix="studio_render_export_")
+            try:
+                names = [os.path.basename(file) for file in export_module.export_pictures(
+                    export_module.archive_pictures(asset.data), os.path.join(stage, os.path.basename(dest)))]
+            except Exception:
+                shutil.rmtree(stage, ignore_errors=True)
+                raise
+            planned = [os.path.join(os.path.dirname(dest), name) for name in names]
+
+            def move():
+                try:
+                    for name, target in zip(names, planned):
+                        shutil.move(os.path.join(stage, name), target)
+                finally:
+                    shutil.rmtree(stage, ignore_errors=True)
+                return planned
+            return planned, move
+        # Model or skeleton: the scene names the textures written next to dest (the .fbx holds their absolute path)
+        scene = export_module.Scene(export_module.asset_models(asset), asset.stem)
+        folder, extension = os.path.dirname(dest), os.path.splitext(dest)[1]
+        planned = [dest] + ([os.path.splitext(dest)[0] + ".mtl"] if extension == ".obj" else []) + \
+            [os.path.join(folder, texture.file) for texture in scene.textures]
+        writer = {".dae": export_module.dae, ".fbx": export_module.fbx, ".obj": export_module.obj}[extension]
+
+        def write():
+            try:
+                written = writer.write(scene, dest)
+            except OSError as error:
+                raise export_module.ExportError(f"{os.path.basename(dest)} could not be written: {error}")
+            return written + scene.write_textures(folder)
+        return planned, write
 
     def asset_thumbnail(self, path, refresh=False):
         """PNG bytes of the card of an asset (250x150): the render of a model or a custom object, the picture of an

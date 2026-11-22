@@ -43,6 +43,8 @@ studio_render draws the 3D files of Level-5 3DS games (Inazuma Eleven GO, Yo-kai
 
 **Retime layers on the cuts** (the `retime_layers` prompt): `timeline_get` → `layer_align_to_cut` per layer → `layer_order` → check.
 
+**Export an asset to another program** (Blender, Maya, an image viewer): `asset_formats(path)` lists what it converts to (`dae`/`fbx`/`obj` for a model or a custom object, `dae`/`fbx` for a skeleton, `png` for a picture, a text or an image archive); `asset_export(path, dest, format)` writes it, the textures as `.png` next to the file, and returns every file written (`dest` omitted: a new temporary folder). Files are Y up, 1 unit = 1 m; no animation or camera is exported. `asset_export_native(path, dest)` writes the Level-5 file itself (with its edits).
+
 **Edit the files of an archive** (meshes, textures, materials, animations, cameras...; the `edit_mesh_geometry` and `debug_material` prompts): read `docs_read("editing")`, look with `archive_summary` / `mesh_summary` / `texture_get`, then `archive_edit(asset_path, script)` runs a Python script on the archive (`commit=false` for a dry run, `render=true` for an image after). The change is validated, drawn at once, saved with the project; `asset_undo` takes it back.
 
 ## Checking your work
@@ -73,6 +75,7 @@ Every refusal is `{code, message, details}`: the `code` is stable, the `message`
 | `ASSET_NOT_FOUND`, `AMBIGUOUS_ASSET` | Give an asset path from `asset_list` (`details.candidates`). |
 | `LOCKED_ASSET`, `NOT_TAKEN`, `REPLACE_REFUSED` | The template refuses it. |
 | `INVALID_NAME`, `ASSET_EXISTS`, `NOT_EXPORTABLE`, `NO_THUMBNAIL`, `UNSUPPORTED_FILE`, `READ_FAILED`, `SCRIPTS_DISABLED` | Assets. |
+| `FORMAT_NOT_SUPPORTED` | `asset_export`: the asset has no such format (`details.supported`, or `asset_formats`). |
 | `NOT_A_PICTURE`, `NOT_IN_TIMELINE`, `CUT_NOT_FOUND`, `SPLIT_NOT_FOUND` | Layers: `layer_add` first; cuts and splits from `timeline_get`. |
 | `FONT_UNKNOWN`, `TEXT_NOT_DRAWABLE`, `NOT_A_TEXT` | Texts: `text_fonts`, `text_check`. |
 | `NOT_GROUPABLE`, `NOT_A_CUSTOM`, `NOT_ANIMATABLE`, `NOT_AN_ANIMATION`, `BIND_FAILED`, `NOT_BOUND`, `NO_TEMPLATE` | Custom objects and bindings. |

@@ -141,17 +141,61 @@ def asset_set_reference_script(ctl: StudioController, path: str) -> dict:
     return ctl.set_reference_script(path)
 
 
+@operation("asset.formats")
+def asset_formats(ctl: StudioController, path: str) -> dict:
+    """The common formats asset_export converts an asset to, the first one being its default: ["dae", "fbx", "obj"]
+    for a model (an archive with meshes) or a custom object, ["dae", "fbx"] for a skeleton (nodes without mesh: .obj
+    holds no bones), ["png"] for a picture (.xi, .png, .jpg), a text or an image archive, [] for a package (export its
+    archives), an animation, a camera or a script. Returns {asset, kind, formats}. Errors: ASSET_NOT_FOUND.
+
+    Args:
+        path: path of the asset.
+    """
+    return ctl.asset_formats(path)
+
+
 @operation("asset.export", mutates=False)
-def asset_export(ctl: StudioController, path: str, dest: str, overwrite: bool = False) -> dict:
-    """Writes the file of an asset as the project would save it (a package packed again, a script compiled when it is
-    a .nutb) to dest; returns {path, size}. Errors: NOT_EXPORTABLE (a custom object), FILE_EXISTS, EXPORT_FAILED.
+def asset_export(ctl: StudioController, path: str, dest: str | None = None,
+                 format: Literal["dae", "fbx", "obj", "png"] | None = None, overwrite: bool = False) -> dict:
+    """Converts an asset to a common format other programs read (Blender, Maya, image viewers), like the Export…
+    entry of the asset menu. See asset_formats for the formats of each asset:
+    - .dae (Collada) and .fbx (binary FBX 7.4): the meshes, the skeleton with its rest pose and the skin weights,
+      materials referencing their texture; a skeleton alone gives the bones only;
+    - .obj (+ .mtl): the static geometry as drawn at rest, one object per mesh, no skeleton;
+    - .png: a picture or a text as drawn; an image archive gives one .png per image (<name>_<image>.png).
+    The textures of a model are written as .png next to the file. A custom object exports its members merged on one
+    skeleton. Conventions: Y up, right-handed, 1 unit = 1 m (Blender turns it Z up on import); UVs with v up.
+    Limits: no animation, camera or light is exported, only the first texture and first UV layer of a material,
+    no material colors or blending; in .dae, nodes with a rest scale (some effects) pose wrong in Blender, .fbx does not.
+
+    Returns {asset, format, path (the main file), folder, files (every file written, main file first, then .mtl and
+    textures), temporary (true when the folder was made for this export)}. Errors: ASSET_NOT_FOUND, NOT_EXPORTABLE
+    (nothing to convert: package, animation, camera, script), FORMAT_NOT_SUPPORTED (e.g. obj for a skeleton, dae for a
+    picture; details.supported), FILE_EXISTS (one of the files, details.files), EXPORT_FAILED, INVALID_ARGUMENT (dest's
+    extension is not format). asset_export_native writes the Level-5 file itself instead.
+
+    Args:
+        path: path of the asset (see asset_list).
+        dest: absolute path of the file to write, or of an existing folder (the file is named after the asset);
+            omitted, a new temporary folder (its path is in the result).
+        format: dae, fbx, obj or png; by default dest's extension, else the first format of asset_formats.
+        overwrite: replace files already there (the main file and the textures).
+    """
+    return ctl.export_asset(path, dest, format=format, overwrite=overwrite)
+
+
+@operation("asset.export_native", mutates=False)
+def asset_export_native(ctl: StudioController, path: str, dest: str, overwrite: bool = False) -> dict:
+    """Writes the Level-5 file of an asset as the project would save it (a package packed again, an archive with its
+    edits, a script compiled when it is a .nutb) to dest; returns {path, size}. asset_export converts to .dae / .fbx /
+    .obj / .png instead. Errors: NOT_EXPORTABLE (a custom object), FILE_EXISTS, EXPORT_FAILED.
 
     Args:
         path: path of the asset.
         dest: absolute path of the file to write, or of an existing folder (the asset's name is used).
         overwrite: replace an existing file.
     """
-    return ctl.export_asset(path, dest, overwrite=overwrite)
+    return ctl.export_asset_native(path, dest, overwrite=overwrite)
 
 
 @operation("asset.thumbnail")

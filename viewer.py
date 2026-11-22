@@ -3067,7 +3067,8 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QApplication.restoreOverrideCursor()
 
     def export_asset(self, asset):
-        """Export… of the asset menu: a save dialog with the formats of the asset (export.asset_formats)."""
+        """Export… of the asset menu: a save dialog with the formats of the asset (export.asset_formats), the export
+        itself by the controller (which shows the toast)."""
         formats = export_module.asset_formats(asset)
         if not formats:
             return
@@ -3082,22 +3083,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._last_export_folder = os.path.dirname(path)
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            written = export_module.export_asset(asset, path)
-        except export_module.ExportError as error:
+            # The file dialog already asked whether to replace the file
+            self.controller.export_asset(asset.path, path, overwrite=True)
+        except ControllerError as error:
             QtWidgets.QApplication.restoreOverrideCursor()
-            QtWidgets.QMessageBox.warning(self, APP, f"{asset.name} was not exported: {error}.")
-            return
-        except Exception as error:
-            traceback.print_exc()
-            QtWidgets.QApplication.restoreOverrideCursor()
-            QtWidgets.QMessageBox.warning(self, APP, f"{asset.name} could not be exported: {error}")
+            QtWidgets.QMessageBox.warning(self, APP, f"{asset.name} was not exported: {error.message}")
             return
         QtWidgets.QApplication.restoreOverrideCursor()
-        others = sum(1 for p in written[1:] if p.lower().endswith(".png"))
-        noun = "image" if path.lower().endswith(".png") else "texture"
-        extra = f" (+ {others} {noun}{'s' if others > 1 else ''})" if others else ""
-        self.show_toast(f"<b style='color:{ACCENT}'>{asset.name}</b> exported to "
-                        f"<b style='color:{ACCENT}'>{os.path.basename(path)}</b>{extra}")
 
     def write_project_as(self):
         return self.write_project(ask=True)
