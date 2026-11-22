@@ -429,6 +429,28 @@ def test_new_operations_in_the_console(srp, tmp_path):
     assert info["layers"] == ["card.png"], "the --project target saved the changes"
 
 
+def test_structural_edits_in_the_console(srp, fixtures, tmp_path):
+    """A mesh duplicated, a texture added and a mesh renamed with --project (saved), then the errors and exit codes."""
+    model_path = _json_out(["--project", srp, "asset", "import", "--paths", fixtures.path("model")])["added"][0]
+    added = _json_out(["--project", srp, "mesh", "duplicate", model_path, "--mesh", "0", "--name", "copy_mesh"])
+    assert added["committed"] and added["result"]["file"] == "001.prm"
+    picture = tmp_path / "red.png"
+    Image.new("RGBA", (16, 16), (255, 0, 0, 255)).save(picture)
+    texture = _json_out(["--project", srp, "texture", "add", model_path, "--name", "red", "--png-path", str(picture),
+                         "--wrap-s", "MIRROR"])
+    assert texture["result"]["sampler"]["wrap_s"] == 3
+    renamed = _json_out(["--project", srp, "mesh", "rename", model_path, "--mesh", "copy_mesh", "--name", "renamed"])
+    assert renamed["result"]["name"] == "renamed"
+    meshes = _json_out(["--project", srp, "mesh", "summary", model_path])["meshes"]
+    assert [mesh["name"] for mesh in meshes][1:] == ["renamed"], "--project saved the edits"
+    assert _json_error(["--project", srp, "mesh", "remove", model_path, "--mesh", "nothing"], 3)["code"] == \
+        "EDIT_FAILED"
+    assert _json_error(["--project", srp, "texture", "add", model_path, "--name", "x", "--wrap-s", "LOOP"], 2)[
+        "code"] == "USAGE"
+    assert _json_error(["--project", srp, "texture", "add", model_path, "--name", "x"], 2)["code"] == \
+        "INVALID_ARGUMENT"
+
+
 def test_session_stop_refused_when_unsaved(tmp_path):
     try:
         code, out, err = _cli("session", "start", "--name", "dirty")

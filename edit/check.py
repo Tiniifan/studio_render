@@ -3,8 +3,9 @@ import contextlib
 import io
 
 import eleven
-from edit.archive import ANIMATION_EXTENSIONS, ArchiveEdit, file_format
-from edit.common import EditError, hash_name
+from edit import formats
+from edit.archive import ANIMATION_EXTENSIONS, ArchiveEdit, file_format, mesh_name
+from edit.common import EditError, hash_name, name_hash
 from edit.mesh import MAX_MESH_BONES, check_mesh
 
 
@@ -84,23 +85,14 @@ def validate(archive, read_model=True):
                 warnings.append(f"{file}: split {obj.name} ends at {obj.end}, past the {animation.frame_count} frames "
                                 f"of {animation.name}")
 
-    res = archive.res
-    for extension, kinds in ((".xi", ("TEXTURE_DATA",)), (".atr", ("MATERIAL_2", "MATERIAL_DATA")),
-                             (".mtr", ("MATERIAL_1", "MATERIAL_2", "MATERIAL_DATA"))):
-        names = next((res.names(kind) for kind in kinds if res.names(kind)), [])
-        count = len(archive.names("*" + extension))
-        if "RES.bin" in archive.files and count > len(names):
-            warnings.append(f"{count} {extension} files but RES.bin numbers {len(names)}: the others are not used "
-                            "(a new texture or material is a structural change, not supported yet)")
+    # RES.bin and the files it numbers: what the edit made inconsistent blocks it, what the archive already had warns
     if "RES.bin" in archive.files:
-        meshes = set(res.names("MESH_NAME"))
-        for file in archive.names("*.prm"):
-            try:
-                mesh = archive.mesh(file)
-            except EditError:
-                continue
-            if meshes and mesh.name not in meshes:
-                warnings.append(f"{file}: RES.bin does not list the mesh {mesh.name}")
+        before = _baseline_structure(archive) if changed else None
+        for key, text in structure(archive):
+            if before is not None and key not in before:
+                errors.append(text)
+            else:
+                warnings.append(text if before is None else f"{text} (unchanged)")
 
     if not errors:
         try:
@@ -119,6 +111,142 @@ def validate(archive, read_model=True):
             except Exception as error:
                 errors.append(f"model.read failed: {error}")
     return {"errors": errors, "warnings": warnings}
+
+
+# The tables that number files by rank: extension, then the kinds that can number it (the first the file has)
+RANKED = ((".xi", ("TEXTURE_DATA",)), (".atr", ("MATERIAL_2", "MATERIAL_DATA")),
+          (".mtr", ("MATERIAL_1", "MATERIAL_2", "MATERIAL_DATA")))
+# The files that carry their own name and the table listing them: kind, extensions, what they are
+NAMED = (("MESH_NAME", (".prm",), "mesh"), ("BONE", (".mbn",), "bone"), ("PROPERTIES", (".cmn",), "property"),
+         ("TEXPROJ", (".txp",), "texture projection"), ("SHADING", (".sil",), "outline"),
+         ("ANIMATION_MTN2", (".mtn2",), "animation"), ("ANIMATION_MTN3", (".mtn3",), "animation"),
+         ("ANIMATION_IMM2", (".imm2",), "animation"), ("ANIMATION_MTM2", (".mtm2",), "animation"),
+         ("MTNINF", (".mtninf",), "split"), ("IMMINF", (".imminf",), "split"), ("MTMINF", (".mtminf",), "split"))
+
+
+def _file_name(archive, file, kind):
+    """The name (or hash) a file carries, by its kind; None when it cannot be read."""
+    try:
+        if kind == "MESH_NAME":
+            return mesh_name(archive.raw(file))
+        if kind == "BONE":
+            return formats.decode_bone(archive.raw(file), file, archive.name_of)["hash"]
+        if kind == "PROPERTIES":
+            return archive.prop(file).name
+        if kind == "TEXPROJ":
+            return archive.texproj(file).name
+        if kind == "SHADING":
+            return archive.outline(file).name
+        if kind.startswith("ANIMATION"):
+            return archive.animation(file).name
+        return archive.split(file).name
+    except Exception:
+        return None
+
+
+def structure(archive):
+    """The inconsistencies of RES.bin with the files of the archive, as [(key, text)] (key: a stable tuple, to
+    compare with the archive before the edit): files RES.bin does not number or names it numbers without a file
+    (.xi / TEXTURE_DATA, .atr / MATERIAL_2, .mtr / MATERIAL_1, by rank), files that carry a name RES.bin does not list
+    and names it lists without their file (meshes, bones, properties, texture projections, outlines, animations,
+    splits), a mesh whose material RES.bin does not have, a texture unit whose texture is not in TEXTURE_DATA, a
+    texture projection or outline naming a material or mesh that is not there, duplicate names and hashes."""
+    if "RES.bin" not in archive.files:
+        return []
+    res = archive.res
+    issues = []
+    for extension, kinds in RANKED:
+        kind = next((kind for kind in kinds if res.names(kind)), kinds[0])
+        names, files = res.names(kind), archive.names("*" + extension)
+        if len(files) > len(names):
+            issues.append((("unnumbered", extension), f"{len(files)} {extension} files but RES.bin {kind} numbers "
+                           f"{len(names)}: {', '.join(files[len(names):])} not used"))
+        elif files and len(names) > len(files) and kind != "MATERIAL_DATA":
+            issues.append((("no file", extension), f"RES.bin {kind} numbers {len(names)} but there are {len(files)} "
+                           f"{extension} files: {', '.join(names[len(files):])} without one"))
+
+    for kind, extensions, label in NAMED:
+        files = [file for file in archive.names() if file.lower().endswith(extensions)]
+        table = res.table(kind)
+        if not files and table is None:
+            continue
+        listed = {entry.hash: entry.name for entry in res.entries(kind)}
+        found = {}
+        for file in files:
+            name = _file_name(archive, file, kind)
+            if name is None:
+                continue
+            value = name if isinstance(name, int) else name_hash(name)
+            found[value] = file
+            if value not in listed:
+                issues.append((("unlisted", kind, value), f"{file}: the {label} {archive.name_of(value) or name} is not "
+                               f"in RES.bin {kind}"))
+        for value, name in listed.items():
+            if files and value not in found:
+                issues.append((("no file", kind, value), f"RES.bin {kind} lists the {label} {name}, no "
+                               f"{'/'.join(extensions)} file has it"))
+
+    materials = set(res.names("MATERIAL_2")) | set(res.names("MATERIAL_1")) | set(res.names("MATERIAL_DATA"))
+    for file in archive.names("*.prm"):
+        try:
+            mesh = archive.mesh(file)
+        except EditError:
+            continue
+        if mesh.material not in materials:
+            issues.append((("material", mesh.name, mesh.material), f"{file}: the material {mesh.material} of "
+                           f"{mesh.name} is not in RES.bin (no render state, lighting or texture)"))
+    textures = {entry.hash for entry in res.entries("TEXTURE_DATA")}
+    for entry in res.entries("MATERIAL_DATA"):
+        for unit in res.texture_units(entry.name):
+            if unit["texture"] is not None and name_hash(unit["texture"]) not in textures:
+                issues.append((("unit", entry.name, unit["slot"]), f"RES.bin MATERIAL_DATA {entry.name}: texture "
+                               f"unit {unit['slot']} uses {unit['texture']}, not in TEXTURE_DATA"))
+    for file in archive.names("*.txp"):
+        try:
+            texproj = archive.texproj(file)
+        except EditError:
+            continue
+        if texproj.material not in materials:
+            issues.append((("texproj", texproj.name, texproj.material), f"{file}: the texture projection "
+                           f"{texproj.name} is for the material {texproj.material}, not in RES.bin"))
+    meshes = {name for name in res.names("MESH_NAME")} | {mesh_name(archive.raw(file))
+                                                          for file in archive.names("*.prm")}
+    for file in archive.names("*.sil"):
+        try:
+            outline = archive.outline(file)
+        except EditError:
+            continue
+        for name in outline.meshes:
+            if name not in meshes:
+                issues.append((("outline", outline.name, name), f"{file}: the outline {outline.name} lists the mesh "
+                               f"{name}, not in the archive"))
+
+    for kind in res.kinds():
+        seen, hashes = {}, {}
+        for entry in res.entries(kind):
+            if entry.name in seen:
+                seen[entry.name] += 1
+            else:
+                seen[entry.name] = 1
+                other = hashes.setdefault(entry.hash, entry.name)
+                if other != entry.name:
+                    issues.append((("collision", kind, entry.hash), f"RES.bin {kind}: {other} and {entry.name} have "
+                                   f"the same hash {hash_name(entry.hash)}"))
+        for name, count in seen.items():
+            if count > 1:
+                issues.append((("duplicate", kind, name), f"RES.bin {kind} lists {name} {count} times"))
+    return issues
+
+
+def _baseline_structure(archive):
+    """The keys of structure() for the archive as it was opened (inconsistencies that do not come from the edit)."""
+    if getattr(archive, "_baseline_structure", None) is None:
+        try:
+            original = ArchiveEdit(archive.data, archive.name, archive.engine)
+            archive._baseline_structure = {key for key, _ in structure(original)}
+        except Exception:
+            archive._baseline_structure = set()
+    return archive._baseline_structure
 
 
 def _baseline(archive):
@@ -160,8 +288,6 @@ def _check_mesh(archive, mesh, errors, warnings):
     elif skinned is not None and skinned != (used > 0):
         warnings.append(f"{mesh.file}: render program {hash_name(mesh.render_program)} is "
                         f"{'skinned' if skinned else 'rigid'} but the mesh is {'skinned' if used else 'rigid'}")
-    if mesh.material not in archive.material_names():
-        warnings.append(f"{mesh.file}: material {mesh.material} is not in the archive")
     if any(ord(c) > 127 for c in mesh.name + mesh.material):
         warnings.append(f"{mesh.file}: non ASCII name, xmpr.write counts its length in characters, not bytes")
 

@@ -1939,6 +1939,56 @@ class StudioController:
             if found.material in archive.material_names() else None
         return data
 
+    # Structural edits: meshes, textures and materials added, renamed or removed with RES.bin (archive_transaction)
+
+    def mesh_duplicate(self, path, mesh, name, material=None, commit=True, render=False):
+        """Adds a copy of a mesh of an archive (by file, name or index) under a new name, with its material or
+        another one of the archive (ArchiveEdit.duplicate_mesh: a new .prm and MESH_NAME entry); validated and
+        undoable like archive_edit. result: the summary of the new mesh."""
+        return self.archive_transaction(
+            path, lambda archive: archive.duplicate_mesh(_key(mesh), name, material).summary(), commit, render,
+            label="mesh added")
+
+    def mesh_rename(self, path, mesh, name, commit=True, render=False):
+        """Renames a mesh of an archive: its .prm, RES.bin and the outlines and animations naming it
+        (ArchiveEdit.rename_mesh)."""
+        return self.archive_transaction(
+            path, lambda archive: archive.rename_mesh(_key(mesh), name).summary(), commit, render,
+            label="mesh renamed")
+
+    def mesh_remove(self, path, mesh, commit=True, render=False):
+        """Removes a mesh of an archive: its .prm (the next ones numbered again) and its RES.bin entry
+        (ArchiveEdit.remove_mesh)."""
+        return self.archive_transaction(path, lambda archive: archive.remove_mesh(_key(mesh)), commit, render,
+                                        label="mesh removed")
+
+    def texture_add(self, path, name, png, material=None, slot=None, mode="TEXTURE_2D", sampler=None,
+                    pixel_format=None, commit=True, render=False, best_pixel_format=None, compression=None):
+        """Adds a texture to an archive from a picture (PNG bytes): a new .xi and TEXTURE_DATA entry with its sampler
+        ({wrap_s, wrap_t, mag_filter, min_filter, mip_filter}), bound to a texture unit of material when given
+        (ArchiveEdit.add_texture). result: the summary of the texture and the units of the material."""
+        def work(archive):
+            texture = archive.add_texture(name, bytes(png), material, slot, mode, sampler or None, pixel_format)
+            result = texture.summary()
+            if material is not None:
+                result["units"] = archive.res.texture_units(material)
+            return result
+        return self.archive_transaction(path, work, commit, render, label="texture added", compression=compression,
+                                        best_pixel_format=best_pixel_format)
+
+    def material_duplicate(self, path, material, name, commit=True, render=False):
+        """Adds a copy of a material of an archive under a new name: its .atr, .mtr, RES.bin entries and texture
+        projections (ArchiveEdit.duplicate_material). result: the summary of the new material."""
+        return self.archive_transaction(
+            path, lambda archive: archive.duplicate_material(_key(material), name).summary(), commit, render,
+            label="material added")
+
+    def material_assign(self, path, mesh, material, commit=True, render=False):
+        """Gives a mesh of an archive another material of the archive (ArchiveEdit.assign_material)."""
+        return self.archive_transaction(
+            path, lambda archive: archive.assign_material(_key(mesh), material).summary(), commit, render,
+            label="material assigned")
+
     # Render introspection: what StudioRender draws with (render_info.py), read only
 
     def _render_engines(self, engine_id=None):

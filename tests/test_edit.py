@@ -292,7 +292,7 @@ def test_validation(fixtures):
     archive = edit.open_archive(fixtures.path("model"), fixtures.engine)
     assert edit.validate(archive) == {"errors": [], "warnings": []}
     archive.add("001.xi", archive.raw("000.xi"))
-    assert any("RES.bin numbers" in text for text in edit.validate(archive)["warnings"])
+    assert any("not used" in text for text in edit.validate(archive)["errors"])
     archive.remove("001.xi")
     archive.set_raw("000.prm", b"XMPR" + bytes(60))
     assert any(text.startswith("000.prm") for text in edit.validate(archive)["errors"])

@@ -42,7 +42,7 @@ The image is padded with transparent black to whole 8x8 tiles.
 |---|---|
 | `rgba` | (height, width, 4) uint8, top row first (like a PNG) |
 | `pixel_format` | The name of its format; after a save, the format written |
-| `name`, `sampler` | From RES.bin's `TEXTURE_DATA`: read only (`wrap_s`, `wrap_t`, `mag_filter`, `min_filter`, `mip_filter`, see `formats/res`) |
+| `name`, `sampler` | From RES.bin's `TEXTURE_DATA`: `archive.rename_texture`, `archive.set_sampler` (`wrap_s`, `wrap_t`, `mag_filter`, `min_filter`, `mip_filter`, see `formats/res`) |
 | `width`, `height` | From `rgba` |
 
 `to_png()` / `set_png(bytes or path)` convert from and to a picture. Without a script: `texture_get` (PNG) and `texture_set` (paint from a PNG), `archive_read_file(format="png")`.

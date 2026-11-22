@@ -22,5 +22,7 @@ camera = "path/to/whs0096_cam.xv"
 package = "path/to/whs0096.pck"
 # A second package, of another technique
 package_alt = "path/to/whs0001.pck"
+# A package of a V2 game (RES.bin with typed tables, e.g. a technique of Galaxy), for the RES.bin round trip
+package_v2 = "path/to/kka0001.pck"
 # A studio_render project (.srp), e.g. the HissatsuScene template
 project = "path/to/HissatsuScene.srp"

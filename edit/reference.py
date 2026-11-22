@@ -11,7 +11,7 @@ GUIDE = app_paths.data_path("edit", "guide.md")
 # The classes of the reference, in the order an agent meets them
 CLASSES = (edit.ArchiveEdit, edit.Mesh, formats.Texture, formats.Material, formats.Combiner, formats.LutFile,
            formats.ShaderBinary, formats.Outline, formats.TexProj, formats.Property, formats.Animation, formats.Split,
-           formats.Camera, edit.Res)
+           formats.Camera, edit.Res, edit.ResEntry)
 FUNCTIONS = (edit.validate, edit.summary, edit.list_files, edit.file_format, edit.atr_constants,
              edit.pixel_format_names, edit.hash_name, edit.name_hash, edit.open_archive)
 

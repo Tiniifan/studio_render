@@ -130,3 +130,35 @@ def debug_material(asset: str, mesh: str = "") -> str:
         "",
         "Report the cause you found (with the field values), what you changed, and the render before / after.",
     ])
+
+
+@prompt("add_mesh_variant")
+def add_mesh_variant(asset: str, mesh: str = "0", look: str = "") -> str:
+    """Adds a copy of a mesh of an archive with a material and texture of its own (a structural edit: new .prm,
+    material, texture and RES.bin entries), checks it on a render, and keeps it only when it looks right.
+
+    Args:
+        asset: path of the archive asset (see asset_list), e.g. "b000002.xc".
+        mesh: the mesh to copy (file "000.prm", name or index).
+        look: what the copy should look like, in words ("red", "a checker texture", "moved to the right"...).
+    """
+    wanted = f" It should look: {look}." if look else ""
+    return "\n".join([
+        f"Add a variant of the mesh {mesh!r} of {asset} in studio_render: a copy with its own material and texture."
+        + wanted,
+        "",
+        "1. docs_read(\"formats/res\"): how RES.bin numbers the files and links mesh -> material -> textures; "
+        "docs_read(\"editing\") section Structural changes.",
+        f"2. mesh_summary({{\"asset_path\": {asset!r}, \"mesh\": {mesh!r}}}): its name, material and bounds; "
+        f"asset_preview({{\"path\": {asset!r}}}) to see it before, keeping the camera of the info.",
+        f"3. material_duplicate({{\"asset_path\": {asset!r}, \"material\": <its material>, \"name\": <new name>}}).",
+        "4. Make the picture (a PNG, 8 to 1024 pixels a side, multiples of 8), then texture_add with the new "
+        "material and slot 0 (unit 0 is the main texture), and the sampler you need (wrap_s, wrap_t...).",
+        f"5. mesh_duplicate({{\"asset_path\": {asset!r}, \"mesh\": {mesh!r}, \"name\": <new name>, \"material\": "
+        "<the new material>}}); move it with archive_edit (archive.mesh(<new name>).positions, save_mesh) so it does "
+        "not sit inside the original.",
+        "6. asset_preview again with the same frame and camera values: the copy must show with its texture. Each step "
+        "is undone with asset_undo; read the validation of each result (an error means nothing changed).",
+        "",
+        "Report the new mesh, material and texture names, the files added (changed) and what the render showed.",
+    ])

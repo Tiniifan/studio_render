@@ -40,7 +40,7 @@ Not compressed. The writer keeps the version of the state (`state["version"]`).
 * A V1 file cannot hold `blend`, `alpha_test`, `depth_bias_enable` or the stencil fields: in V1, the alpha test is on when `alpha_func` is set and not `ALWAYS`, and blending follows the blend factors (`ONE` / `ZERO` draws opaque).
 * A V2 enum must be one of the values above; a value outside the table cannot be written.
 * Setting a field explicitly (instead of None) makes the material independent of the draw order. That is usually what you want when a material looks different from one frame to the next.
-* The texture units of a material are in RES.bin, not in the `.atr` (read only, see `formats/res`). The combiner (how textures and colors mix) belongs to the render program (`formats/cmb`), not to the `.atr`.
+* The texture units of a material are in RES.bin, not in the `.atr` (`archive.bind_texture`, see `formats/res`). The combiner (how textures and colors mix) belongs to the render program (`formats/cmb`), not to the `.atr`.
 * Several meshes share a material: the change applies to all of them.
 
 ## Examples

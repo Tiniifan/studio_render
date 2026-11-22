@@ -15,7 +15,7 @@ class Texture:
     """A texture (.xi). rgba: (height, width, 4) uint8, top row first (as a PNG). pixel_format: the name of its pixel
     format ("RGBA8", "RGB565", "ETC1A4", "L8"...), the one the file has; save_texture writes with it unless told
     another one or "best". name and sampler come from RES.bin (the sampler: wrap_s, wrap_t, mag_filter, min_filter,
-    mip_filter) and are read only here."""
+    mip_filter); archive.set_sampler and archive.rename_texture change them there, not this object."""
 
     def __init__(self, file, rgba, pixel_format, name=None, sampler=None):
         self.file = file
@@ -110,8 +110,8 @@ class Material:
     lighting: the mtr.Material of studio_eleven (None without a .mtr): colors ambient, diffuse, specular0,
     specular1, emission (tuples 0..1), the fragment lighting flags and up to seven LUTs (lighting.tables); its
     to_dict() / Material.from_dict() give and take it as a dict.
-    textures: the texture units [{slot, name, mode}] from RES.bin, read only (a new texture binding is a structural
-    change, not supported yet).
+    textures: the texture units [{slot, name, mode}] from RES.bin (archive.bind_texture / unbind_texture change them
+    there, not this object).
     """
 
     def __init__(self, name, atr_file=None, atr=None, mtr_file=None, lighting=None, textures=()):

@@ -35,7 +35,7 @@ The table and flag names are those of the 3DS GPU's fragment lighting; how each 
 * The colors only show when the render program uses fragment lighting. In the Yo-kai Watch and Snack World engines, the materials take their color from the ambient (ambient 1, diffuse 0 is common): studio_render lights them with a scene ambient of 1, the other engines with 0.2.
 * An enabled LUT whose table has no values (`lut` None) has nothing to look up: give the table a `Lut` first (copy one from another material or from a `NNN.lut`).
 * A LUT holds 256 values in 0..1 (the GPU keeps 12 bits of each) and 256 deltas (see `formats/lut`).
-* The `.mtr` / material pairing comes from RES.bin (read only).
+* The `.mtr` / material pairing comes from RES.bin (rank in `MATERIAL_1`; `archive.duplicate_material` adds a pair, see `formats/res`).
 
 ## Examples
 

@@ -189,6 +189,17 @@ studio_render_cli --attach player seek --frame 30
 project open without a window between commands; `--attach` works on the window serving MCP. `--json` gives
 machine-readable output.
 
+Archives can also change in structure: a mesh, texture or material added, renamed or removed, with the archive's
+`RES.bin` and the numbering of its files kept in step (undone with `asset undo` like any edit):
+
+```powershell
+studio_render_cli --attach mesh duplicate b000002.xc --mesh 0 --name ball_copy
+studio_render_cli --attach material duplicate b000002.xc --material 0 --name red_mat
+studio_render_cli --attach texture add b000002.xc --name red --png-path red.png --material red_mat --slot 0
+studio_render_cli --attach material assign b000002.xc --mesh ball_copy --material red_mat
+studio_render_cli --attach mesh rename b000002.xc --mesh ball_copy --name ball_red
+```
+
 ### Options
 
 * *Options > MCP server*: serve the window to agents (live, and at the next starts), the port, the clients

@@ -1,5 +1,7 @@
 """Editing the files of an archive asset: a Python script on the archive (archive.edit), reading its files, undo, and a
-few typed shortcuts (texture.get / texture.set, mesh.summary). See docs_read("editing") for the editing library."""
+few typed shortcuts (texture.get / texture.set, mesh.summary), and structural edits that keep RES.bin in step
+(mesh.duplicate / rename / remove, texture.add, material.duplicate / assign). See docs_read("editing") for the
+editing library."""
 import os
 from typing import Annotated, Literal
 
@@ -34,7 +36,10 @@ def archive_edit(ctl: StudioController, asset_path: str, script: str | None = No
 
     The script runs in studio_render with `archive` (edit.ArchiveEdit: archive.mesh(0), archive.texture("name"),
     archive.material(...), archive.animation(...), archive.camera(...), save_* to write back, raw / set_raw for any
-    file), `np` (numpy) and `edit` (the library). Its prints are returned (stdout); keep them short. Nothing changes
+    file; structural changes that keep RES.bin in step: add_mesh / duplicate_mesh / rename_mesh / remove_mesh,
+    add_texture / bind_texture / set_sampler / rename_texture / remove_texture, duplicate_material / assign_material /
+    rename_material / remove_material), `np` (numpy) and `edit` (the library). Its prints are returned (stdout);
+    keep them short. Nothing changes
     when the script raises or validation finds an error. Python is not sandboxed: the transaction protects the
     project, not the machine (preference allow_scripts turns scripts off).
 
@@ -204,6 +209,157 @@ def mesh_summary(ctl: StudioController, asset_path: str, mesh: str | None = None
         mesh: one mesh: its file ("000.prm"), its name, or its index ("0"); every mesh when not given.
     """
     return ctl.mesh_summary(asset_path, mesh)
+
+
+# Structural edits: a mesh, texture or material added, renamed or removed with RES.bin and the numbering in step
+
+TextureMode = Literal["TEXTURE_2D", "CUBE_MAP", "SHADOW_2D", "SHADOW_CUBE", "PROJECTION"]
+Wrap = Literal["EXTEND", "CLIP", "REPEAT", "MIRROR"]
+Filter = Literal["NEAREST", "LINEAR"]
+Slot = Annotated[int, Field(ge=0, le=3)]
+
+
+@operation("mesh.duplicate", mutates=True)
+def mesh_duplicate(ctl: StudioController, asset_path: str, mesh: str, name: str, material: str | None = None,
+                   commit: bool = True, render: bool = False) -> dict:
+    """Adds a copy of a mesh of an archive asset under a new name: a new .prm numbered after the others and a
+    MESH_NAME entry in RES.bin. The copy is drawn where the mesh is (same parent node, bones, render program), with
+    its material or another one of the archive (material_duplicate makes one); move it afterwards with archive_edit
+    (archive.mesh(name).positions...). Validated and undoable like archive_edit (asset_undo); returns its result
+    (result: the summary of the new mesh; with render, an image). Errors: EDIT_FAILED (no such mesh or material, a
+    name taken), VALIDATION_FAILED, LOCKED_ASSET, NOT_AN_ARCHIVE.
+
+    Args:
+        asset_path: path of the archive asset.
+        mesh: the mesh to copy: its file ("000.prm"), its name, or its index ("0").
+        name: the name of the new mesh (new in the archive; ASCII like the games' names).
+        material: the material of the copy (a name of archive_summary's materials); the mesh's own by default.
+        commit: false only checks.
+        render: also return an image of the frame after the change.
+    """
+    return _result(ctl.mesh_duplicate(asset_path, mesh, name, material, commit, render))
+
+
+@operation("mesh.rename", mutates=True)
+def mesh_rename(ctl: StudioController, asset_path: str, mesh: str, name: str, commit: bool = True,
+                render: bool = False) -> dict:
+    """Renames a mesh of an archive asset: the name in its .prm, its MESH_NAME entry of RES.bin, the outlines that
+    list it and, when no bone has its old name, the animation nodes that drive it. Validated and undoable like
+    archive_edit; returns its result (result: the summary of the mesh). Errors: EDIT_FAILED, VALIDATION_FAILED,
+    LOCKED_ASSET, NOT_AN_ARCHIVE.
+
+    Args:
+        asset_path: path of the archive asset.
+        mesh: the mesh: its file ("000.prm"), its name, or its index ("0").
+        name: its new name (new in the archive).
+        commit: false only checks.
+        render: also return an image of the frame after the change.
+    """
+    return _result(ctl.mesh_rename(asset_path, mesh, name, commit, render))
+
+
+@operation("mesh.remove", mutates=True)
+def mesh_remove(ctl: StudioController, asset_path: str, mesh: str, commit: bool = True,
+                render: bool = False) -> dict:
+    """Removes a mesh of an archive asset: its .prm (the .prm after it are numbered again), its MESH_NAME entry, and
+    its name from the outlines. Its material stays. Validated and undoable like archive_edit; returns its result
+    (result: {file, name}). Errors: EDIT_FAILED, VALIDATION_FAILED, LOCKED_ASSET, NOT_AN_ARCHIVE.
+
+    Args:
+        asset_path: path of the archive asset.
+        mesh: the mesh: its file ("000.prm"), its name, or its index ("0").
+        commit: false only checks.
+        render: also return an image of the frame after the change.
+    """
+    return _result(ctl.mesh_remove(asset_path, mesh, commit, render))
+
+
+@operation("texture.add", mutates=True)
+def texture_add(ctl: StudioController, asset_path: str, name: str, png_path: str | None = None,
+                data_base64: str | None = None, material: str | None = None, slot: Slot | None = None,
+                mode: TextureMode = "TEXTURE_2D", wrap_s: Wrap = "REPEAT", wrap_t: Wrap = "REPEAT",
+                mag_filter: Filter = "LINEAR", min_filter: Filter = "LINEAR", mipmap: bool = False,
+                pixel_format: str | None = None, best_pixel_format: bool | None = None,
+                compression: Compression | None = None, commit: bool = True, render: bool = False) -> dict:
+    """Adds a texture to an archive asset from a picture (8 to 1024 pixels a side, multiples of 8): a new .xi
+    numbered after the others (imgc.write, like texture_set) and a TEXTURE_DATA entry of RES.bin with its sampler;
+    with material, it goes in a texture unit of that material (MATERIAL_DATA) and the meshes of the material show it.
+    Validated and undoable like archive_edit; returns its result (result: the summary of the texture and the units of
+    the material; with render, an image). Errors: INVALID_ARGUMENT, FILE_NOT_FOUND, EDIT_FAILED (a name taken, no
+    such material, its 4 units used), VALIDATION_FAILED, LOCKED_ASSET.
+
+    Args:
+        asset_path: path of the archive asset.
+        name: the name of the texture (new in the archive).
+        png_path: absolute path of the picture (PNG, JPEG...).
+        data_base64: the picture in base64, instead of png_path.
+        material: a material of the archive to put the texture on; none by default.
+        slot: the texture unit of the material (0..3); the first empty one by default (unit 0 is the main texture of
+            most render programs: give 0 to replace it).
+        mode: the mode of the unit (every mode but TEXTURE_2D only works on unit 0).
+        wrap_s: horizontal wrap of the sampler.
+        wrap_t: vertical wrap of the sampler.
+        mag_filter: filter when magnified.
+        min_filter: filter when minified.
+        mipmap: mipmaps on.
+        pixel_format: RGBA8, RBGR888, RGBA5551, RGB565, RGBA4, LA8, LA4, L8, L4, A8, A4, ETC1, ETC1A4 or best; else
+            the best one (best_pixel_format) or RGBA8.
+        best_pixel_format: without pixel_format, the lightest format that keeps the picture; the preference by
+            default.
+        compression: of the texture and the archive (BEST, NONE, LZ10, HUFFMAN_4, HUFFMAN_8, RLE); the preference
+            by default.
+        commit: false only checks.
+        render: also return an image of the frame after the change.
+    """
+    if (png_path is None) == (data_base64 is None):
+        raise ControllerError("INVALID_ARGUMENT", "Give either png_path or data_base64.")
+    if png_path is not None:
+        if not os.path.isfile(png_path):
+            raise ControllerError("FILE_NOT_FOUND", f"{png_path} does not exist.", path=png_path)
+        with open(png_path, "rb") as stream:
+            png = stream.read()
+    else:
+        png = decode(data_base64)
+    sampler = {"wrap_s": wrap_s, "wrap_t": wrap_t, "mag_filter": mag_filter, "min_filter": min_filter,
+               "mip_filter": "ENABLED" if mipmap else "DISABLED"}
+    return _result(ctl.texture_add(asset_path, name, png, material, slot, mode, sampler, pixel_format, commit,
+                                   render, best_pixel_format, compression))
+
+
+@operation("material.duplicate", mutates=True)
+def material_duplicate(ctl: StudioController, asset_path: str, material: str, name: str, commit: bool = True,
+                       render: bool = False) -> dict:
+    """Adds a copy of a material of an archive asset under a new name: a copy of its .atr (render state) and .mtr
+    (lighting) numbered after the others, its entries in RES.bin (MATERIAL_1, MATERIAL_2, MATERIAL_DATA with the same
+    texture units) and its texture projections. Give it to a mesh with material_assign or mesh_duplicate, give it
+    another texture with texture_add. Validated and undoable like archive_edit; returns its result (result: the
+    summary of the new material). Errors: EDIT_FAILED, VALIDATION_FAILED, LOCKED_ASSET, NOT_AN_ARCHIVE.
+
+    Args:
+        asset_path: path of the archive asset.
+        material: the material to copy: its name, or its index ("0") among archive_summary's materials.
+        name: the name of the new material (new in the archive).
+        commit: false only checks.
+        render: also return an image of the frame after the change.
+    """
+    return _result(ctl.material_duplicate(asset_path, material, name, commit, render))
+
+
+@operation("material.assign", mutates=True)
+def material_assign(ctl: StudioController, asset_path: str, mesh: str, material: str, commit: bool = True,
+                    render: bool = False) -> dict:
+    """Gives a mesh of an archive asset another material of the archive (its .prm is written again). Validated and
+    undoable like archive_edit; returns its result (result: the summary of the mesh). Errors: EDIT_FAILED,
+    VALIDATION_FAILED, LOCKED_ASSET, NOT_AN_ARCHIVE.
+
+    Args:
+        asset_path: path of the archive asset.
+        mesh: the mesh: its file ("000.prm"), its name, or its index ("0").
+        material: the material: a name of archive_summary's materials.
+        commit: false only checks.
+        render: also return an image of the frame after the change.
+    """
+    return _result(ctl.material_assign(asset_path, mesh, material, commit, render))
 
 
 # Exports of files (they write outside the project: an existing file is kept unless overwrite)

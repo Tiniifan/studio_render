@@ -12,17 +12,21 @@ checks it before a commit; summary describes it in a few lines.
     report = validate(archive)          # {"errors": [], "warnings": [...]}
     data = archive.pack()
 
+Structural changes keep RES.bin (now an editable model, edit.Res, written back by studio_eleven's writers) and the
+numbering of the files in step: archive.duplicate_mesh, rename_mesh, remove_mesh, add_texture, duplicate_material...
+
 In studio_render, archive_edit(asset_path, script) runs a script with `archive` (the ArchiveEdit of the asset), `np`
 and `edit` (this package), then validates, packs and puts the archive in place of the asset (undoable).
 """
-from edit.archive import FORMATS, WRITABLE, ArchiveEdit, Res, file_format
+from edit.archive import FORMATS, WRITABLE, ArchiveEdit, file_format
 from edit.check import list_files, summary, validate
 from edit.common import COMPRESSIONS, EditError, compression, hash_name, name_hash
 from edit.formats import (Animation, Camera, Combiner, LutFile, Material, Outline, Property, ShaderBinary, Split,
                           TexProj, Texture, atr_constants, pixel_format_names)
 from edit.mesh import MAX_MESH_BONES, MAX_VERTICES, Mesh
+from edit.res import Res, ResEntry
 
-__all__ = ["ArchiveEdit", "Res", "EditError", "validate", "summary", "list_files", "file_format", "hash_name",
+__all__ = ["ArchiveEdit", "Res", "ResEntry", "EditError", "validate", "summary", "list_files", "file_format", "hash_name",
            "name_hash", "Mesh", "Texture", "Material", "Combiner", "LutFile", "ShaderBinary", "Outline", "TexProj",
            "Property", "Animation", "Split", "Camera", "atr_constants", "pixel_format_names", "MAX_MESH_BONES",
            "MAX_VERTICES", "FORMATS", "WRITABLE", "COMPRESSIONS", "compression", "open_archive"]

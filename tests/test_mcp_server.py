@@ -237,7 +237,8 @@ def test_http_resources_prompts_and_editing(http_server):
             assert document.contents[0].text.startswith("# How studio_render draws")
 
             prompts = {item.name: item for item in (await client.list_prompts()).prompts}
-            assert set(prompts) == {"make_technique_preview", "retime_layers", "edit_mesh_geometry", "debug_material"}
+            assert set(prompts) == {"make_technique_preview", "retime_layers", "edit_mesh_geometry", "debug_material",
+                                    "add_mesh_variant"}
             assert [a.name for a in prompts["edit_mesh_geometry"].arguments if a.required] == ["asset", "change"]
             assert [a.name for a in prompts["make_technique_preview"].arguments if a.required] == ["archives"]
             message = await client.get_prompt("make_technique_preview", {"archives": "path/to/a.xc"})

@@ -21,7 +21,8 @@ Run from the repository root. The tests are headless (no Qt window); the render 
 Level-5 archives are game data: **never copy them into the repository**. The tests read their paths from
 `tests/fixtures.local.toml` (gitignored), or from the toml file named by the `STUDIO_RENDER_FIXTURES` environment
 variable. Copy `tests/fixtures.example.toml` to `tests/fixtures.local.toml` and set the paths; its comments list the
-keys (`model`, `effect`, `effect_large`, `animation`, `camera`, `package`, `package_alt`, `project`) and `engine`.
+keys (`model`, `effect`, `effect_large`, `animation`, `camera`, `package`, `package_alt`, `package_v2`, `project`)
+and `engine`.
 
 A test whose fixture is not configured, or points to a missing file, is skipped with the reason
 (`python -m pytest -rs` lists them). Without any fixture file, only the tests that need no game data run.

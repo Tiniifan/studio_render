@@ -101,7 +101,7 @@ script_compile = "script.compile"
 script_decompile = "script.decompile"
 
 # Archive editing (edit/)
-archive_transaction = { exclude = "internal", why = "the transaction under archive.edit and texture.set (validate, repack, replace, undo)" }
+archive_transaction = { exclude = "internal", why = "the transaction under archive.edit, texture.set and the structural edits (validate, repack, replace, undo)" }
 archive_edit = "archive.edit"
 asset_undo = "asset.undo"
 asset_restore_original = "asset.restore_original"
@@ -111,6 +111,12 @@ archive_read_file = "archive.read_file"
 texture_get = "texture.get"
 texture_set = "texture.set"
 mesh_summary = "mesh.summary"
+mesh_duplicate = "mesh.duplicate"
+mesh_rename = "mesh.rename"
+mesh_remove = "mesh.remove"
+texture_add = "texture.add"
+material_duplicate = "material.duplicate"
+material_assign = "material.assign"
 
 # Render introspection (render_info.py)
 render_engine_resources = "render.engine_resources"
@@ -375,3 +381,4 @@ property = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py
 animation = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_animation_split_and_camera"], doc = "formats/animation" }
 split = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_animation_split_and_camera"], doc = "formats/animation" }
 camera = { tests = ["tests/test_edit.py::test_round_trip", "tests/test_edit.py::test_animation_split_and_camera"], doc = "formats/xcma" }
+res = { tests = ["tests/test_res_edit.py::test_res_round_trip", "tests/test_res_edit.py::test_structural_edits_draw"], doc = "formats/res" }

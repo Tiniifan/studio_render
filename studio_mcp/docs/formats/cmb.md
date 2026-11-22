@@ -41,7 +41,7 @@ The stages are compressed (see `formats/compression`).
 * Only the values of the tables above can be written. A combiner with another value cannot be read (one fixture outline uses a source `0xe` that studio_eleven does not know: that file stays bytes only).
 * Changing a combiner changes every render program of the archive that uses it, on every mesh that uses those programs. The engine's own combiners are not in the archive and cannot be changed here.
 * Texture sources read the material's texture units in order: a `TEXTURE1` source on a material with one texture reads nothing useful.
-* How the render library is tied to the meshes (render program names, vertex programs) is in RES.bin, read only.
+* How the render library is tied to the meshes (render program names, vertex programs) is in RES.bin; the render library itself is kept as it is when RES.bin is written again.
 
 ## Examples
 

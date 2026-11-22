@@ -36,8 +36,8 @@ Read a file back after a pack and it can be longer than the bytes you put in: th
 
 ## Constraints
 
-* **File names are the numbering.** `000.xi` is the first texture of RES.bin's `TEXTURE_DATA`, `000.atr` the first material of `MATERIAL_2`... (see `formats` and `formats/res`). Renaming or removing such a file shifts the files after it onto other entries.
-* Adding a file does not register it in RES.bin: a new mesh, texture or material is a structural change, not supported yet (validate warns when RES.bin numbers fewer files than there are).
+* **File names are the numbering.** `000.xi` is the first texture of RES.bin's `TEXTURE_DATA`, `000.atr` the first material of `MATERIAL_2`... (see `formats` and `formats/res`). Renaming or removing such a file by hand shifts the files after it onto other entries; `remove_mesh`, `remove_texture` and `remove_material` number the next files again with their entries.
+* `archive.add` does not register a file in RES.bin: validate refuses an archive whose RES.bin does not number or list its files. Add meshes, textures and materials with `add_mesh` / `duplicate_mesh`, `add_texture`, `duplicate_material` (see `formats/res`): they add the file and its entries together.
 * Names: no folder separators; keep them ASCII like the games' own names (the file table indexes each file by the crc32 of its name).
 * A nested archive in a package is edited as an asset of its own: give `archive_edit` the path `package.pck/inner.xc`. The package is packed again around it. Editing the package itself (`asset_path` = the `.pck`) gives the nested archives as bytes.
 

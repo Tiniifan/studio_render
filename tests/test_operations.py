@@ -434,6 +434,34 @@ def test_archive_editing(scene, tmp_path):
     refused(controller, "asset.undo", "NOTHING_TO_UNDO", path=animation_path)
 
 
+def test_structural_edits(scene):
+    controller, (model_path, animation_path, camera_path) = scene
+    mesh = call(controller, "mesh.summary", asset_path=model_path, mesh="0")
+    added = call(controller, "mesh.duplicate", asset_path=model_path, mesh="0", name="copy_mesh")
+    assert added["committed"] and added["result"]["name"] == "copy_mesh" and added["result"]["file"] == "001.prm"
+    material = call(controller, "material.duplicate", asset_path=model_path, material=mesh["material"],
+                    name="copy_mat")
+    assert material["result"]["name"] == "copy_mat" and material["result"]["atr_file"] == "001.atr"
+    texture = call(controller, "texture.add", asset_path=model_path, name="red", data_base64=_b64(_png(16, 16)),
+                   material="copy_mat", slot=0, wrap_s="CLIP")
+    assert texture["result"]["file"] == "001.xi" and texture["result"]["units"][0]["texture"] == "red"
+    assigned = call(controller, "material.assign", asset_path=model_path, mesh="copy_mesh", material="copy_mat")
+    assert assigned["result"]["material"] == "copy_mat"
+    renamed = call(controller, "mesh.rename", asset_path=model_path, mesh="copy_mesh", name="red_mesh")
+    assert renamed["result"]["name"] == "red_mesh"
+    removed = call(controller, "mesh.remove", asset_path=model_path, mesh="red_mesh")
+    assert removed["result"] == {"file": "001.prm", "name": "red_mesh"} and removed["undo_depth"] == 6
+    refused(controller, "mesh.duplicate", "EDIT_FAILED", asset_path=model_path, mesh="0", name=mesh["name"])
+    refused(controller, "mesh.rename", "EDIT_FAILED", asset_path=model_path, mesh="7", name="x")
+    refused(controller, "mesh.remove", "NOT_AN_ARCHIVE", asset_path=controller.import_bytes(
+        "card.png", _png())["added"][0], mesh="0")
+    refused(controller, "material.duplicate", "EDIT_FAILED", asset_path=model_path, material="copy_mat",
+            name=mesh["material"])
+    refused(controller, "material.assign", "EDIT_FAILED", asset_path=model_path, mesh="0", material="none")
+    refused(controller, "texture.add", "INVALID_ARGUMENT", asset_path=model_path, name="x")
+    assert call(controller, "asset.restore_original", path=model_path)["original"]
+
+
 def test_render_introspection(scene):
     controller, (model_path, animation_path, camera_path) = scene
     resources = call(controller, "render.engine_resources")
@@ -501,7 +529,9 @@ def test_resources(controller):
 
 def test_prompts():
     assert set(ops.REGISTRY.prompts) == {"make_technique_preview", "retime_layers", "edit_mesh_geometry",
-                                         "debug_material"}
+                                         "debug_material", "add_mesh_variant"}
+    variant = ops.REGISTRY.prompt("add_mesh_variant").render({"asset": "a.xc", "look": "red"})
+    assert "material_duplicate" in variant and "texture_add" in variant and "mesh_duplicate" in variant
     edit = ops.REGISTRY.prompt("edit_mesh_geometry").render({"asset": "a.xc", "change": "up"})
     assert "archive_edit" in edit and "asset_preview" in edit
     assert "mesh_summary" in ops.REGISTRY.prompt("debug_material").render({"asset": "a.xc"})
