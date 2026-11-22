@@ -21,9 +21,10 @@ import text_dialog
 from controller import ControllerError, StudioController
 from overlays import OverlayRenderer
 from player import FPS, FREE, GAME, SPEEDS, MonotonicClock, timecode, two
-from preferences import Preferences, SCREENSHOT_CLIPBOARD, SCREENSHOT_FILE
+from preferences import COMPRESSIONS, PORTS, Preferences, SCREENSHOT_CLIPBOARD, SCREENSHOT_FILE
 from renderer import Renderer
 from studio_mcp.qt import QtDispatcher
+from studio_mcp.window import CLIENTS, HTTP, STDIO, ActionDigest, WindowServer, client_config_text
 from version import VERSION
 
 APP = "studio_render"
@@ -2107,6 +2108,142 @@ class FirstEngineDialog(QtWidgets.QDialog):
         event.ignore()
 
 
+class McpDialog(QtWidgets.QDialog):
+    """Options > MCP server: serve the window to AI agents, the port, scripts, the configuration of a client and the
+    clients connected. Every change goes through the window (MainWindow.set_mcp_enabled...) and the controller."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window_ = window
+        self.setWindowTitle("MCP server")
+        self.setMinimumWidth(560)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(8)
+
+        self.enabled = QtWidgets.QCheckBox("Serve this window to AI agents (MCP server on 127.0.0.1)")
+        self.enabled.setToolTip("Starts or stops the server now; it also starts with the window from now on")
+        self.enabled.toggled.connect(self._enable)
+        layout.addWidget(self.enabled)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel("Port"))
+        self.port = QtWidgets.QSpinBox()
+        self.port.setRange(*PORTS)
+        self.port.setToolTip("Port of the server (another free port is taken when it is busy at startup)")
+        self.port.editingFinished.connect(self._port_changed)
+        row.addWidget(self.port)
+        self.state = QtWidgets.QLabel(objectName="muted")
+        self.state.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        row.addWidget(self.state, 1)
+        layout.addLayout(row)
+
+        self.scripts = QtWidgets.QCheckBox("Allow scripts (archive_edit)")
+        self.scripts.setToolTip("Agents may edit archives with Python scripts")
+        self.scripts.toggled.connect(lambda on: window.set_preference("allow_scripts", on))
+        layout.addWidget(self.scripts)
+        warning = QtWidgets.QLabel("Scripts are plain Python, run by studio_render with your rights: allow them only "
+                                   "for agents you trust.", objectName="muted")
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+
+        layout.addSpacing(6)
+        layout.addWidget(QtWidgets.QLabel("Client configuration"))
+        row = QtWidgets.QHBoxLayout()
+        self.client = QtWidgets.QComboBox()
+        self.client.setToolTip("The client to configure")
+        for key, label in CLIENTS.items():
+            self.client.addItem(label, key)
+        self.transport = QtWidgets.QComboBox()
+        self.transport.setToolTip("How the client reaches studio_render")
+        self.transport.addItem("Console (stdio): this window when it serves, else without a window", STDIO)
+        self.transport.addItem("This window (HTTP and its token, while it runs)", HTTP)
+        for combo in (self.client, self.transport):
+            combo.currentIndexChanged.connect(self.refresh_config)
+            row.addWidget(combo)
+        row.addStretch(1)
+        layout.addLayout(row)
+        self.config = QtWidgets.QPlainTextEdit(readOnly=True)
+        self.config.setFixedHeight(150)
+        self.config.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
+        layout.addWidget(self.config)
+        row = QtWidgets.QHBoxLayout()
+        row.addStretch(1)
+        self.copy = QtWidgets.QPushButton("Copy client configuration")
+        self.copy.clicked.connect(self._copy)
+        row.addWidget(self.copy)
+        layout.addLayout(row)
+
+        layout.addSpacing(6)
+        layout.addWidget(QtWidgets.QLabel("Clients connected (an open session, or a request in the last 2 minutes)"))
+        self.clients = QtWidgets.QListWidget()
+        self.clients.setFixedHeight(90)
+        layout.addWidget(self.clients)
+        row = QtWidgets.QHBoxLayout()
+        row.addStretch(1)
+        close = QtWidgets.QPushButton("Close")
+        close.setDefault(True)
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        layout.addLayout(row)
+
+        self._timer = QtCore.QTimer(self, interval=1000)
+        self._timer.timeout.connect(self.refresh_clients)
+        self._timer.start()
+        self.refresh()
+
+    def refresh(self):
+        """Shows the state of the server and the preferences (also after an agent changed them)."""
+        window = self.window_
+        server = window.mcp_server
+        preferences = window.preferences
+        for widget, value in ((self.enabled, server.running), (self.scripts, preferences.allow_scripts)):
+            widget.blockSignals(True)
+            widget.setChecked(value)
+            widget.blockSignals(False)
+        if not self.port.hasFocus():
+            self.port.setValue(server.port or preferences.mcp_port)
+        self.state.setText(f"Serving on {server.url}" if server.running else "Stopped")
+        self.refresh_config()
+        self.refresh_clients()
+
+    def refresh_config(self):
+        server = self.window_.mcp_server
+        client, transport = self.client.currentData(), self.transport.currentData()
+        http_item = self.transport.model().item(1)
+        http_item.setEnabled(client != "claude-desktop")
+        if client == "claude-desktop" and transport == HTTP:
+            self.transport.setCurrentIndex(0)
+            return
+        try:
+            text = client_config_text(client, transport, server.url, server.token)
+        except ValueError as error:
+            text = str(error)
+        self.config.setPlainText(text)
+        self.copy.setEnabled(text.startswith("{"))
+
+    def refresh_clients(self):
+        clients = self.window_.mcp_server.clients()
+        self.clients.clear()
+        for client in clients:
+            name = client["name"] or "client (no request yet)"
+            version = f" {client['version']}" if client["version"] else ""
+            self.clients.addItem(f"{name}{version} · {client['calls']} call{'s' if client['calls'] != 1 else ''}")
+        if not clients:
+            self.clients.addItem("None" if self.window_.mcp_server.running else "The server is stopped")
+
+    def _enable(self, on):
+        self.window_.set_mcp_enabled(on)
+        self.refresh()
+
+    def _port_changed(self):
+        self.window_.set_mcp_port(self.port.value())
+        self.refresh()
+
+    def _copy(self):
+        QtWidgets.QApplication.clipboard().setText(self.config.toPlainText())
+        self.window_.show_toast("Client configuration copied to the clipboard")
+
+
 class EngineBox(QtWidgets.QComboBox):
     pass
 
@@ -2122,6 +2259,16 @@ class MainWindow(QtWidgets.QMainWindow):
                                            call_on_owner=self.dispatcher, wait_job=self._wait_job,
                                            clock=MonotonicClock())
         self.preferences = self.controller.preferences
+        # The MCP server (--mcp, Options > MCP server): started by run() or the dialog
+        self.mcp_server = WindowServer(self.controller, self.dispatcher.submit)
+        self.mcp_server.activity.listeners.append(lambda event: self.dispatcher(lambda: self._agent_event(event)))
+        self._mcp_dialog = None
+        self._agent_digest = ActionDigest()
+        self._agent_timer = QtCore.QTimer(self, singleShot=True, interval=1000)
+        self._agent_timer.timeout.connect(self._agent_tick)
+        self._mcp_timer = QtCore.QTimer(self, interval=1000)
+        self._mcp_timer.timeout.connect(self._update_mcp_indicator)
+        QtWidgets.QApplication.instance().aboutToQuit.connect(self.mcp_server.stop)
         self.selected_layer = None      # picture of the timeline selected in the player and the timeline
         self._thumbnail_queue = []
         self._toast_timer = QtCore.QTimer(self, singleShot=True, interval=2200)
@@ -2182,6 +2329,7 @@ class MainWindow(QtWidgets.QMainWindow):
         controller.camera_changed.connect(self._camera_changed)
         controller.layers_changed.connect(self._layers_changed)
         controller.success_changed.connect(self._success_changed)
+        controller.preferences_changed.connect(self._preferences_changed)
 
         self._apply_preferences()
         self._open_arguments(args)
@@ -2227,12 +2375,34 @@ class MainWindow(QtWidgets.QMainWindow):
         self.home_menu.aboutToShow.connect(self._fill_home_menu)
         self.default_engine_menu = options.addMenu("Default engine")
         self.default_engine_menu.aboutToShow.connect(self._fill_default_engine_menu)
+        editing = options.addMenu("Editing")
+        compression = editing.addMenu("Compression")
+        group = QtGui.QActionGroup(self)
+
+        def chooser(name):
+            return lambda: self.set_preference("compression", name)
+
+        self.compression_actions = {}
+        for name in COMPRESSIONS:
+            action = self.compression_actions[name] = compression.addAction(name, chooser(name))
+            action.setCheckable(True)
+            group.addAction(action)
+        self.best_pixel_action = editing.addAction(
+            "Best pixel format", lambda: self.set_preference("best_pixel_format", self.best_pixel_action.isChecked()))
+        self.best_pixel_action.setCheckable(True)
+        options.addSeparator()
+        options.addAction("MCP server…", self.show_mcp_dialog)
 
         # Kept on the window: the menu bar does not keep the Python object alive
         self._corner = corner = QtWidgets.QWidget()
         row = QtWidgets.QHBoxLayout(corner)
         row.setContentsMargins(0, 0, 10, 0)
         row.setSpacing(8)
+        self.mcp_indicator = QtWidgets.QLabel(objectName="muted")
+        self.mcp_indicator.setTextFormat(QtCore.Qt.RichText)
+        self.mcp_indicator.hide()
+        row.addWidget(self.mcp_indicator)
+        row.addSpacing(10)
         label = QtWidgets.QLabel("Engine", objectName="muted")
         row.addWidget(label)
         self.engine_box = EngineBox(objectName="engine")
@@ -2263,8 +2433,32 @@ class MainWindow(QtWidgets.QMainWindow):
         self.assets_panel.setVisible(preferences.show_assets)
         self.timeline_action.setChecked(preferences.show_timeline)
         self.timeline.setVisible(preferences.show_timeline)
+        self._show_preferences()
+
+    def _show_preferences(self):
+        """The checks of the Options menu, from the preferences (also when an agent changed them)."""
+        preferences = self.preferences
         self.squirrel_action.setChecked(preferences.squirrel)
         (self.shot_clipboard if preferences.screenshot == SCREENSHOT_CLIPBOARD else self.shot_file).setChecked(True)
+        self.compression_actions[preferences.compression].setChecked(True)
+        self.best_pixel_action.setChecked(preferences.best_pixel_format)
+
+    def _preferences_changed(self, key):
+        self._show_preferences()
+        if key == "squirrel":
+            self.assets_panel.refresh()
+        if self._mcp_dialog is not None and self._mcp_dialog.isVisible():
+            self._mcp_dialog.refresh()
+
+    def set_preference(self, key, value):
+        """Changes a setting through the controller (as preferences.set does); False, with a notice, when refused."""
+        try:
+            self.controller.preferences_set(key, value)
+        except ControllerError as error:
+            self._show_preferences()
+            QtWidgets.QMessageBox.warning(self, APP, error.message)
+            return False
+        return True
 
     # Home project: opened at startup when nothing else is asked
 
@@ -2279,7 +2473,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if not os.path.isfile(home):
                 current.setText(f"{os.path.basename(home)} (missing)")
         menu.addSeparator()
-        enabled = menu.addAction("Open at startup", lambda: setattr(self.preferences, "home_enabled", not self.preferences.home_enabled))
+        enabled = menu.addAction("Open at startup", lambda: self.set_preference("home_enabled", not self.preferences.home_enabled))
         enabled.setCheckable(True)
         enabled.setChecked(self.preferences.home_enabled)
         enabled.setEnabled(bool(home))
@@ -2298,9 +2492,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.set_home_project(path)
 
     def set_home_project(self, path):
-        self.preferences.home_project = os.path.abspath(path) if path else ""
+        """The home project (preferences.set home_project): an existing .srp, refused otherwise, or "" for none."""
+        if not self.set_preference("home_project", path or ""):
+            return
         if path:
-            self.preferences.home_enabled = True
+            self.set_preference("home_enabled", True)
             self.show_toast(f"<b style='color:{ACCENT}'>{os.path.basename(path)}</b> opens at startup")
 
     def _open_home_project(self):
@@ -2590,11 +2786,91 @@ class MainWindow(QtWidgets.QMainWindow):
             self.timeline.rebuild()
 
     def _toggle_squirrel(self):
-        self.preferences.squirrel = self.squirrel_action.isChecked()
-        self.assets_panel.refresh()
+        self.set_preference("squirrel", self.squirrel_action.isChecked())
 
     def _set_screenshot(self, destination):
-        self.preferences.screenshot = destination
+        self.set_preference("screenshot", destination)
+
+    # MCP server: agents connected to the window
+
+    def start_mcp(self, port=None, fallback=True):
+        """Serves the window on port (the preference by default); fallback: another free port when it is taken.
+        Returns False, with a warning, when the server cannot start."""
+        port = port or self.preferences.mcp_port
+        try:
+            http = self.mcp_server.start(port, fallback)
+        except OSError as error:
+            self._update_mcp_indicator()
+            QtWidgets.QMessageBox.warning(self, APP, f"The MCP server could not start on port {port}: {error}")
+            return False
+        self._mcp_timer.start()
+        self._update_mcp_indicator()
+        self.show_toast(f"MCP server on <b style='color:{ACCENT}'>{http.host}:{http.port}</b>")
+        return True
+
+    def stop_mcp(self):
+        self.mcp_server.stop()
+        self._mcp_timer.stop()
+        self._update_mcp_indicator()
+
+    def set_mcp_enabled(self, on):
+        """Options > MCP server: starts or stops the server now, and at the next starts of the window."""
+        self.set_preference("mcp_enabled", bool(on))
+        if on:
+            self.start_mcp()
+        else:
+            self.stop_mcp()
+
+    def set_mcp_port(self, port):
+        """The port of the server: kept, and the server moves to it when it runs on another one."""
+        if not self.set_preference("mcp_port", int(port)):
+            return
+        if self.mcp_server.running and self.mcp_server.port != port:
+            self.start_mcp(port, fallback=False)
+
+    def show_mcp_dialog(self):
+        if self._mcp_dialog is None:
+            self._mcp_dialog = McpDialog(self)
+        self._mcp_dialog.refresh()
+        self._mcp_dialog.show()
+        self._mcp_dialog.raise_()
+        self._mcp_dialog.activateWindow()
+
+    def _update_mcp_indicator(self):
+        server = self.mcp_server
+        indicator = self.mcp_indicator
+        if not server.running:
+            indicator.hide()
+            return
+        clients = server.clients()
+        if clients:
+            names = sorted({client["name"] or "client" for client in clients})
+            indicator.setText(f"<span style='color:{ACCENT}'>●</span> Agent connected")
+            indicator.setToolTip(f"{', '.join(names)} on {server.url} (Options > MCP server)")
+        else:
+            indicator.setText(f"<span style='color:{FAINT}'>●</span> MCP")
+            indicator.setToolTip(f"Serving AI agents on {server.url}, none connected (Options > MCP server)")
+        indicator.show()
+
+    def _agent_event(self, event):
+        """An agent's request (on the Qt thread): a toast for what changes the project or the settings, few for a
+        burst (ActionDigest)."""
+        if event["kind"] == "called" and event["mutates"] and event["ok"]:
+            text = self._agent_digest.add(event["operation"])
+            if text:
+                self._agent_toast(text)
+        self._update_mcp_indicator()
+        if self._mcp_dialog is not None and self._mcp_dialog.isVisible():
+            self._mcp_dialog.refresh_clients()
+
+    def _agent_tick(self):
+        text = self._agent_digest.tick()
+        if text:
+            self._agent_toast(text)
+
+    def _agent_toast(self, text):
+        self.show_toast(text.replace("<b>", f"<b style='color:{ACCENT}'>"))
+        self._agent_timer.start()
 
     # Engines
 
@@ -3216,7 +3492,8 @@ def run(args):
     app.setStyleSheet(STYLE)
     window = MainWindow(args)
     window.show()
-    if getattr(args, "mcp", False):
-        from studio_mcp import serve_window
-        serve_window(window, getattr(args, "mcp_port", None))
+    # --mcp / --mcp-port win over Options > MCP server
+    port = getattr(args, "mcp_port", None)
+    if getattr(args, "mcp", False) or window.preferences.mcp_enabled:
+        window.start_mcp(port, fallback=port is None)
     return app.exec()

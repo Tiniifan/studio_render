@@ -61,7 +61,7 @@ studio_render draws the 3D files of Level-5 3DS games (Inazuma Eleven GO, Yo-kai
 
 ## GUI or console
 
-* **In the window** (`main.py --mcp`, or the console's `--attach`): the user sees every change at once and can work at the same time; the player plays in real time (`player_play(until_frame)` waits for the frame), dialogs may make an operation wait. Prefer it when the user wants to watch.
+* **In the window** (`main.py --mcp`, *Options > MCP server* in the window, or the console's `--attach`): the user sees every change at once and can work at the same time; the player plays in real time (`player_play(until_frame)` waits for the frame), dialogs may make an operation wait. Prefer it when the user wants to watch. The window shows that an agent is connected and a short notice for each change an agent makes (a burst of changes in one notice). `preferences_set` keys `mcp_enabled` / `mcp_port` choose whether the window serves agents when it starts and on which port; they never stop the server an agent talks through. `studio_render_cli mcp` (stdio) reaches that window when it serves, and runs without a window otherwise: the configuration to give an MCP client.
 * **In a session or the console** (`studio_render_cli session start`, `--session NAME`, `--project FILE.srp`, `main.py --mcp-headless`): no window, the same operations; the player runs on a virtual clock (`player_play(until_frame)` plays the frames at once, `player_advance(seconds)` moves a playback), renders use an OpenGL context of their own. See `docs_read("console")`.
 
 ## Errors

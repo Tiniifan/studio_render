@@ -142,6 +142,64 @@ Headless screenshot (for tests):
 python main.py cp0008a.xc uaa0219.xc ssa0114.xc --screenshot cp0008.png --size 500x700 --yaw 20
 ```
 
+## Using studio_render with an AI agent
+
+AI agents (Claude Code, Claude Desktop, Cursor and other MCP clients) can drive studio_render: open projects, import
+archives, lay out the timeline, edit archives, render frames to check their work and export. Everything the window
+does is an operation, the same for agents and for the console.
+
+### MCP
+
+* **The window**: start it with `--mcp` (`--mcp-port PORT`, 8765 by default), or check *Options > MCP server >
+  Serve this window to AI agents* (it then starts with the window). The server listens on 127.0.0.1 only, over
+  streamable HTTP, with a bearer token. The user sees every change; "Agent connected" shows in the menu bar and a
+  short notice for each change an agent makes.
+* **Without a window**: `studio_render_cli.exe mcp` serves on stdin/stdout. When a window serves MCP it talks to
+  that window, otherwise it runs without one. This is the command to give a client:
+
+  ```powershell
+  claude mcp add studio_render -- path\to\studio_render_cli.exe mcp
+  ```
+
+  From the sources, the command is `python cli.py mcp`.
+
+*Options > MCP server* also has a **Copy client configuration** button: the JSON for Claude Code, Claude Desktop
+or Cursor, with either the stdio command (its path is the one of your installation) or the URL and token of this
+window (valid while the window runs). The dialog lists the clients connected.
+
+### The console
+
+`studio_render_cli.exe` (`python cli.py` from the sources) runs every operation as a command:
+
+```powershell
+studio_render_cli help
+studio_render_cli --project path\to\a.srp project info
+studio_render_cli session start --project path\to\a.srp --name demo
+studio_render_cli --session demo render frame --frame 30 --out frame.png
+studio_render_cli session stop demo
+studio_render_cli --attach player seek --frame 30
+```
+
+`--project` opens the project for one command and saves it when the command changed it; a **session** keeps a
+project open without a window between commands; `--attach` works on the window serving MCP. `--json` gives
+machine-readable output.
+
+### Options
+
+* *Options > MCP server*: serve the window to agents (live, and at the next starts), the port, the clients
+  connected, the client configuration, and **Allow scripts**: `archive_edit` runs the Python scripts agents send to
+  edit archives. Scripts are plain Python run with your rights: allow them only for agents you trust.
+* *Options > Editing*: how the files an edit writes are exported, as in the Blender addon: the **Compression**
+  (BEST keeps the smallest method for each block, or NONE, LZ10, HUFFMAN_4, HUFFMAN_8, RLE) and **Best pixel
+  format** (a texture takes the lightest pixel format that keeps it). Agents read and change the same settings
+  (`preferences get` / `preferences set`), and may override them for one edit.
+
+### More
+
+* [studio_mcp/docs/guide.md](studio_mcp/docs/guide.md): the guide for agents (vocabulary, workflow, errors).
+* [studio_mcp/docs/console.md](studio_mcp/docs/console.md): the console (targets, sessions, output, exit codes).
+* [studio_mcp/CONTRIBUTING.md](studio_mcp/CONTRIBUTING.md): how a new feature reaches agents and the console.
+
 ## Squirrel scripts
 
 Windows tools to convert between `.nut` (source) and `.nutb` (compiled):
@@ -160,5 +218,7 @@ build_exe.bat
 ```
 
 Requires PyInstaller (`pip install pyinstaller`). Builds `out\<version>\studio_render\` and
-`out\<version>\studio_render.zip`. The build is a folder, not a single exe, so installed engines and
-settings are preserved between launches.
+`out\<version>\studio_render.zip` (`build_exe.bat --out FOLDER` builds elsewhere). The folder holds
+`studio_render.exe` (the window) and `studio_render_cli.exe` (the console and the MCP server on stdio), which share
+their files. The build is a folder, not a single exe, so installed engines and settings are preserved between
+launches.

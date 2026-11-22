@@ -87,7 +87,14 @@ def test_project_operations(controller, tmp_path):
 def test_preferences(controller, tmp_path):
     prefs = call(controller, "preferences.get")
     assert set(prefs) == {"engine", "home_project", "home_enabled", "squirrel", "screenshot", "allow_scripts",
-                          "compression", "best_pixel_format"}
+                          "compression", "best_pixel_format", "mcp_enabled", "mcp_port"}
+    assert prefs["mcp_enabled"] is False and prefs["mcp_port"] == 8765
+    assert call(controller, "preferences.set", key="mcp_enabled", value=True)["mcp_enabled"] is True
+    assert call(controller, "preferences.set", key="mcp_port", value=9000)["mcp_port"] == 9000
+    assert call(controller, "preferences.set", key="mcp_port", value="9001")["mcp_port"] == 9001
+    refused(controller, "preferences.set", "INVALID_ARGUMENT", key="mcp_port", value=80)
+    refused(controller, "preferences.set", "INVALID_ARGUMENT", key="mcp_port", value=True)
+    refused(controller, "preferences.set", "INVALID_ARGUMENT", key="mcp_enabled", value=1)
     assert prefs["allow_scripts"] is True and prefs["compression"] == "BEST" and prefs["best_pixel_format"] is True
     assert call(controller, "preferences.set", key="compression", value="LZ10")["compression"] == "LZ10"
     refused(controller, "preferences.set", "INVALID_ARGUMENT", key="compression", value="ZIP")

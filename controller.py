@@ -345,6 +345,7 @@ class StudioController:
         self.camera_changed = Signal()      # (): the camera mode or the free camera, outlines, lighting
         self.layers_changed = Signal()      # (LayersChange)
         self.success_changed = Signal()     # (success): the technique plays as a success or a failure
+        self.preferences_changed = Signal() # (key): a setting of studio_render.ini changed (preferences_set)
 
         self.success = True                 # _success of the technique script in the preview (not saved)
         self.outlines = True                # how the player draws: outlines, fragment lighting
@@ -580,13 +581,18 @@ class StudioController:
             "allow_scripts": prefs.allow_scripts,
             "compression": prefs.compression,
             "best_pixel_format": prefs.best_pixel_format,
+            "mcp_enabled": prefs.mcp_enabled,
+            "mcp_port": prefs.mcp_port,
         }
 
     def preferences_set(self, key, value):
-        """Changes one setting, kept in the .ini: engine (the default engine, installed when needed: see
-        set_default_engine), home_project (a .srp path, or empty), home_enabled, squirrel, allow_scripts,
-        best_pixel_format (bools), screenshot ("file" or "clipboard"), compression (BEST, NONE, LZ10, HUFFMAN_4,
-        HUFFMAN_8, RLE)."""
+        """Changes one setting, kept in the .ini, and announces it (preferences_changed): engine (the default engine,
+        installed when needed: see set_default_engine), home_project (an existing .srp path, or empty), home_enabled,
+        squirrel, allow_scripts, best_pixel_format, mcp_enabled (bools), screenshot ("file" or "clipboard"),
+        compression (BEST, NONE, LZ10, HUFFMAN_4, HUFFMAN_8, RLE), mcp_port (1024 to 65535).
+
+        A home project that disappears later stays set: the window shows it as missing and does not open it."""
+        from preferences import COMPRESSIONS, PORTS
         prefs = self.preferences
         if key == "engine":
             self.set_default_engine(str(value or ""))
@@ -595,7 +601,7 @@ class StudioController:
             if path and not os.path.isfile(path):
                 raise ControllerError("FILE_NOT_FOUND", f"{path} does not exist.", path=path)
             prefs.home_project = os.path.abspath(path) if path else ""
-        elif key in ("home_enabled", "squirrel", "allow_scripts", "best_pixel_format"):
+        elif key in ("home_enabled", "squirrel", "allow_scripts", "best_pixel_format", "mcp_enabled"):
             if not isinstance(value, bool):
                 raise ControllerError("INVALID_ARGUMENT", f"{key} is true or false.", key=key)
             setattr(prefs, key, value)
@@ -604,13 +610,22 @@ class StudioController:
                 raise ControllerError("INVALID_ARGUMENT", 'screenshot is "file" or "clipboard".', key=key)
             prefs.screenshot = value
         elif key == "compression":
-            from preferences import COMPRESSIONS
             if value not in COMPRESSIONS:
                 raise ControllerError("INVALID_ARGUMENT", f"compression is one of {', '.join(COMPRESSIONS)}.", key=key)
             prefs.compression = value
+        elif key == "mcp_port":
+            try:
+                port = int(value) if not isinstance(value, bool) and str(value).strip().isdigit() else None
+            except (TypeError, ValueError):
+                port = None
+            if port is None or not PORTS[0] <= port <= PORTS[1]:
+                raise ControllerError("INVALID_ARGUMENT", f"mcp_port is a port from {PORTS[0]} to {PORTS[1]}.",
+                                      key=key, minimum=PORTS[0], maximum=PORTS[1])
+            prefs.mcp_port = port
         else:
             raise ControllerError("INVALID_ARGUMENT", f"There is no setting {key}.", key=key,
                                   keys=list(self.preferences_get()))
+        self.preferences_changed.emit(key)
         return self.preferences_get()
 
     # Engines

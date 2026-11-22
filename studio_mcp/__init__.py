@@ -1,10 +1,11 @@
-"""The MCP server of studio_render (server.py) and how it is started: with the window or without.
+"""The MCP server of studio_render (server.py) and how it is started: with the window (window.py: WindowServer, which
+the window starts and stops, --mcp or Options > MCP server), without a window on stdio (run_headless) or for a console
+session (serve_session).
 
 The tools and resources are those of the operation registry (ops/). The documents served by docs_list / docs_read
 are the .md files of studio_mcp/docs.
 """
 import os
-import sys
 
 
 def run_headless(engine=None):
@@ -27,46 +28,6 @@ def run_headless(engine=None):
         import model
         model.shutdown_pool()
     return 0
-
-
-def serve_window(window, port=None):
-    """main.py --mcp: the server of a window on streamable HTTP, in a thread of its own; every call runs on the Qt
-    thread (the window's QtDispatcher). The instance file is written, kept up to date with the project open, and
-    removed when the application quits. Returns the HttpServer (None when it could not start: a warning is shown)."""
-    from PySide6 import QtWidgets
-
-    from studio_mcp.instances import WINDOW, instance_path, remove_instance, write_instance
-    from studio_mcp.server import DEFAULT_PORT, HttpServer, build_server
-
-    controller = window.controller
-    server = build_server(controller, window.dispatcher.submit)
-    http = None
-    for candidate in ([port] if port else [DEFAULT_PORT, 0]):
-        try:
-            http = HttpServer(server, candidate).start()
-            break
-        except OSError as error:
-            failure = error
-    if http is None:
-        QtWidgets.QMessageBox.warning(window, "studio_render", f"The MCP server could not start: {failure}")
-        return None
-
-    started = write_instance(WINDOW, f"window-{os.getpid()}", http, controller.project.path)["started"]
-
-    def update(*_):
-        write_instance(WINDOW, f"window-{os.getpid()}", http, controller.project.path, started)
-
-    controller.project_changed.connect(update)
-    controller.saved.connect(update)
-
-    def stop():
-        remove_instance()
-        http.stop()
-
-    QtWidgets.QApplication.instance().aboutToQuit.connect(stop)
-    print(f"[studio_render] MCP server on {http.url} (token in {instance_path()})", file=sys.stderr)
-    controller.toast.emit(f"MCP server on <b>{http.host}:{http.port}</b>")
-    return http
 
 
 def serve_session(name, project=None, engine=None, install_engine=False, port=0, ready=None):

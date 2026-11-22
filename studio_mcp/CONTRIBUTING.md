@@ -12,8 +12,8 @@ procedure that keeps them together; `tests/test_mcp_coverage.py` checks it and p
 | Controller | `controller.py` (`StudioController`), `player.py` (`PlayerState`, `CameraState`), `render_info.py` | All the logic of the app, **without Qt**: project, assets, engines, layers, texts, custom objects, scripts, archive editing, renders, exports, jobs. Refusals are `ControllerError(code, message, **details)`; changes are announced on signals (`assets_changed`, `layers_changed`, `frame_changed`...). |
 | Window | `viewer.py` (`MainWindow`), `asset_windows.py`, `text_dialog.py` | Widgets, dialogs and gestures. It asks the user, calls the controller and redraws when the controller's signals say so. |
 | Operations | `ops/<domain>.py`, `ops/registry.py`, `ops/runner.py` | One function per operation (`@operation("domain.verb")`), typed parameters and an AI-oriented docstring. Also `@resource` (read-only state at a URI) and `@prompt` (recipes). The single source of the MCP tools and of the console commands. |
-| MCP server | `studio_mcp/server.py`, `studio_mcp/__init__.py`, `studio_mcp/qt.py`, `studio_mcp/dispatch.py` | Turns the registry into MCP tools, resources and prompts; every call runs on the owner thread of the controller (the Qt thread in the window). |
-| Console | `cli.py`, `studio_mcp/instances.py` | Turns the registry into `domain verb --param` commands; targets (`--project`, `--session`, `--attach`), sessions, `--json`, exit codes. |
+| MCP server | `studio_mcp/server.py`, `studio_mcp/__init__.py`, `studio_mcp/window.py`, `studio_mcp/qt.py`, `studio_mcp/dispatch.py` | Turns the registry into MCP tools, resources and prompts; every call runs on the owner thread of the controller (the Qt thread in the window). `window.py`: the window's server started / stopped live (Options > MCP server), its clients, the toasts of agent changes, the client configuration. |
+| Console | `cli.py`, `studio_mcp/instances.py`, `app_paths.py` | Turns the registry into `domain verb --param` commands; targets (`--project`, `--session`, `--attach`), sessions, `--json`, exit codes. |
 | Editing library | `edit/` | Qt-free decode / save of the Level-5 formats on a copy of an archive (`ArchiveEdit`), `validate`, `summary`; used by `archive.edit` and the typed editing operations. |
 | Export | `export/` | Asset export per format (native, `.obj`, `.dae`, `.fbx`, `.png`...), called through the controller. |
 | Docs for agents | `studio_mcp/docs/*.md`, `studio_mcp/docs/formats/*.md`, `edit/guide.md` | Served by `docs.list` / `docs.read`; `operations` and `editing` are generated from docstrings. |
@@ -88,6 +88,10 @@ Copy this list into your task plan and tick every item (write "n/a" with a reaso
   Never let an unexpected exception carry the refusal: it becomes `INTERNAL_ERROR`.
 * **Files written by an operation**: a destination parameter that may be omitted (then a new temporary folder or file,
   returned in the result), `FILE_EXISTS` unless `overwrite`, `INVALID_ARGUMENT` for a missing parent folder.
+* **Files read at run time** (documents, data): find them with `app_paths.data_path(...)` and list them in
+  `DATA_FOLDERS` / `DATA_FILES` of `tools/build_exe.py`, so that the built `studio_render.exe` and
+  `studio_render_cli.exe` find them in `_internal`. A command that starts studio_render again uses
+  `app_paths.cli_command()` / `app_paths.window_command()` (the exes once built).
 * **Docs: forbidden content.** The docs, the docstrings (they generate the `operations` and `editing` topics) and every
   tracked file are public. Never write: code addresses (hex literals of 6+ digits), names of game or disassembled
   functions (`sub_…`, `FUN_…`), names of reverse-engineering tools, disassembly or pseudo-code, private research

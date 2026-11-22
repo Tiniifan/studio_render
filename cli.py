@@ -50,6 +50,8 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+import app_paths  # noqa: E402
+
 EXIT_OK = 0
 EXIT_USAGE = 2
 EXIT_ERROR = 3
@@ -496,14 +498,17 @@ def error_result(error):
 
 
 @contextlib.asynccontextmanager
-async def remote_client(instance):
-    """An MCP client connected to an instance (its url and token)."""
+async def remote_client(instance, name="studio_render_cli"):
+    """An MCP client connected to an instance (its url and token); name is the client the window lists."""
     import httpx2
+    import mcp_types
     from mcp import Client
     from mcp.client.streamable_http import streamable_http_client
+    from version import VERSION
     headers = {"Authorization": f"Bearer {instance['token']}"}
+    info = mcp_types.Implementation(name=name, version=VERSION)
     async with httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=None)) as http:
-        async with Client(streamable_http_client(instance["url"], http_client=http)) as client:
+        async with Client(streamable_http_client(instance["url"], http_client=http), client_info=info) as client:
             yield client
 
 
@@ -937,22 +942,18 @@ class Console:
 # Sessions
 
 def cli_command():
-    """The command that runs this console: the exe once built, python cli.py otherwise."""
-    if getattr(sys, "frozen", False):
-        return [sys.executable]
-    return [sys.executable, os.path.abspath(__file__)]
+    """The command that runs this console: studio_render_cli.exe once built, python cli.py otherwise."""
+    return app_paths.cli_command()
 
 
 def window_command():
-    if getattr(sys, "frozen", False):
-        return [os.path.join(os.path.dirname(sys.executable), "studio_render.exe")]
-    return [sys.executable, os.path.join(ROOT, "main.py")]
+    return app_paths.window_command()
 
 
 def spawn_detached(command, log_path, console=False):
     """Starts a process that outlives this one, its output in log_path; returns the Popen."""
     stream = open(log_path, "w", encoding="utf-8") if log_path else subprocess.DEVNULL
-    keywords = {"stdin": subprocess.DEVNULL, "stdout": stream, "stderr": subprocess.STDOUT, "cwd": ROOT,
+    keywords = {"stdin": subprocess.DEVNULL, "stdout": stream, "stderr": subprocess.STDOUT, "cwd": app_paths.app_folder(),
                 "close_fds": True}
     try:
         if sys.platform != "win32":
@@ -1274,7 +1275,7 @@ def build_proxy(upstream):
 async def proxy(instance):
     """Serves stdin/stdout as a transparent proxy of an instance, until the client closes them."""
     from studio_mcp.server import run_stdio
-    async with remote_client(instance) as upstream:
+    async with remote_client(instance, "studio_render_cli mcp") as upstream:
         await run_stdio(build_proxy(upstream))
 
 

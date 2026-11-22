@@ -472,6 +472,36 @@ def test_default_engine(controller, events, monkeypatch):
 # Archives: the local fixture files and an installed engine
 
 
+def test_preferences_round_trip(controller, tmp_path):
+    """preferences_set writes the .ini at once, announces the key (the window redraws its Options menu), and a new
+    Preferences on the same file reads the same values; a refused value changes nothing."""
+    changed = []
+    controller.preferences_changed.connect(changed.append)
+    home = tmp_path / "home.srp"
+    home.write_bytes(b"")
+    values = {"home_project": str(home), "home_enabled": False, "squirrel": False, "screenshot": "clipboard",
+              "allow_scripts": False, "compression": "HUFFMAN_8", "best_pixel_format": False, "mcp_enabled": True,
+              "mcp_port": 9123}
+    for key, value in values.items():
+        controller.preferences_set(key, value)
+    assert changed == list(values)
+    reread = StudioController("IE4", Preferences(controller.preferences.path)).preferences_get()
+    assert {key: reread[key] for key in values} == values
+    with pytest.raises(ControllerError) as error:
+        controller.preferences_set("mcp_port", 70000)
+    assert error.value.code == "INVALID_ARGUMENT" and error.value.details["maximum"] == 65535
+    with pytest.raises(ControllerError) as error:
+        controller.preferences_set("home_project", str(tmp_path / "gone.srp"))
+    assert error.value.code == "FILE_NOT_FOUND"
+    assert changed == list(values) and controller.preferences.mcp_port == 9123
+    # A home project removed later stays set (the window shows it as missing and does not open it)
+    home.unlink()
+    assert controller.preferences_get()["home_project"] == str(home)
+    # A port edited by hand out of bounds reads as the default
+    controller.preferences.config.set("mcp", "port", "12")
+    assert controller.preferences.mcp_port == 8765
+
+
 def test_import_archives(fixtures, engine, preferences, tmp_path):
     waited = []
     controller = StudioController(engine, preferences, wait_job=lambda job: (waited.append(job), job.wait()))

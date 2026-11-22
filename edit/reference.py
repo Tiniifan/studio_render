@@ -1,12 +1,12 @@
 """The "editing" document of docs_read: the guide (guide.md, written by hand) and the API reference of the editing
 library, generated from its docstrings when it is read (it never goes stale)."""
 import inspect
-import os
 
+import app_paths
 import edit
 from edit import formats
 
-GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guide.md")
+GUIDE = app_paths.data_path("edit", "guide.md")
 
 # The classes of the reference, in the order an agent meets them
 CLASSES = (edit.ArchiveEdit, edit.Mesh, formats.Texture, formats.Material, formats.Combiner, formats.LutFile,

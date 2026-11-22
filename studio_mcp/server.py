@@ -87,11 +87,100 @@ def error_result(error):
                                 is_error=True)
 
 
-def build_server(controller, submit, registry=None, instructions=INSTRUCTIONS):
-    """The MCP server of a controller; submit(fn, *args) -> Future runs a call on its owner thread."""
+class Activity:
+    """What the clients of a server do, for the window: who they are (their clientInfo) and the operations they call.
+    Fed by the handlers of build_server, on the thread of the server; the listeners are called there too (the window
+    hands them to its Qt thread).
+
+    A client of the sessionless protocol (2026-07-28, the default of the SDK) has no connection to follow: it is
+    known by its name and version, and listed while it made a request in the last RECENT seconds. A client of an
+    older protocol has a session (mcp-session-id), listed while it is open (HttpServer.sessions())."""
+
+    RECENT = 120.0
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.listeners = []         # fn(event): {"kind": "called", "operation", "mutates", "ok", "client"} or "seen"
+        self._clients = {}          # key -> {"session", "name", "version", "first_seen", "last_seen", "calls"}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def client_key(ctx):
+        """(key, session id or None) of the client of a request: its session, else its name and version, else its
+        user agent."""
+        request = getattr(ctx, "request", None)
+        headers = getattr(request, "headers", None) or {}
+        session = headers.get("mcp-session-id")
+        if session:
+            return session, session
+        info = getattr(getattr(ctx.session, "client_params", None), "client_info", None)
+        if info is not None:
+            return f"{info.name} {info.version}", None
+        return headers.get("user-agent") or "client", None
+
+    def seen(self, ctx):
+        """A request of a client: returns its entry (made at its first request)."""
+        key, session = self.client_key(ctx)
+        info = getattr(getattr(ctx.session, "client_params", None), "client_info", None)
+        now = self.clock()
+        with self._lock:
+            client = self._clients.get(key)
+            new = client is None
+            if new:
+                client = self._clients[key] = {"key": key, "session": session, "name": None, "version": None,
+                                               "first_seen": now, "last_seen": now, "calls": 0}
+            if info is not None:
+                client["name"], client["version"] = info.name, info.version
+            client["last_seen"] = now
+            entry = dict(client)
+        if new:
+            self._emit({"kind": "seen", "client": entry})
+        return entry
+
+    def called(self, ctx, name, ok, registry=None):
+        """An operation called by a client; mutates is False for an unknown operation."""
+        client = self.seen(ctx)
+        with self._lock:
+            if client["key"] in self._clients:
+                self._clients[client["key"]]["calls"] += 1
+        try:
+            op = (registry or ops.REGISTRY).get(name)
+            name, mutates = op.name, op.mutates
+        except Exception:
+            mutates = False
+        self._emit({"kind": "called", "operation": name, "mutates": mutates, "ok": ok, "client": client})
+
+    def clients(self, open_sessions=()):
+        """The clients connected: those of the open sessions and those seen in the last RECENT seconds (a session
+        that sent no request since its initialize is listed without a name). The others are forgotten."""
+        now = self.clock()
+        open_sessions = set(open_sessions)
+        with self._lock:
+            for key, value in list(self._clients.items()):
+                if value["session"] not in open_sessions and now - value["last_seen"] > self.RECENT:
+                    del self._clients[key]
+            result = [dict(value) for value in self._clients.values()]
+        known = {client["session"] for client in result}
+        result += [{"key": session, "session": session, "name": None, "version": None, "first_seen": None,
+                    "last_seen": None, "calls": 0} for session in sorted(open_sessions - known)]
+        return result
+
+    def _emit(self, event):
+        for listener in list(self.listeners):
+            try:
+                listener(event)
+            except Exception:
+                traceback.print_exc()
+
+
+def build_server(controller, submit, registry=None, instructions=INSTRUCTIONS, activity=None):
+    """The MCP server of a controller; submit(fn, *args) -> Future runs a call on its owner thread. activity
+    (Activity) hears of the clients and of the operations they call."""
     registry = registry or ops.REGISTRY
 
     async def list_tools(ctx, params):
+        if activity is not None:
+            activity.seen(ctx)
         return types.ListToolsResult(tools=[tool_of(op) for op in registry.list()])
 
     async def call_tool(ctx, params):
@@ -101,7 +190,11 @@ def build_server(controller, submit, registry=None, instructions=INSTRUCTIONS):
         try:
             result = await ops.invoke(registry, params.name, params.arguments or {}, controller, submit, progress)
         except Exception as error:
+            if activity is not None:
+                activity.called(ctx, params.name, False, registry)
             return error_result(error)
+        if activity is not None:
+            activity.called(ctx, params.name, True, registry)
         return tool_result(result)
 
     async def list_resources(ctx, params):
@@ -133,6 +226,8 @@ def build_server(controller, submit, registry=None, instructions=INSTRUCTIONS):
             types.PromptMessage(role="user", content=types.TextContent(type="text", text=text))])
 
     async def read_resource(ctx, params):
+        if activity is not None:
+            activity.seen(ctx)
         uri = str(params.uri)
         try:
             resource, document = await ops.read_resource(registry, uri, controller, submit)
@@ -252,8 +347,9 @@ class HttpServer:
             raise
         self._socket = sock
         self.port = sock.getsockname()[1]
+        # A client keeps a stream open (GET): stop() does not wait for it to go
         config = uvicorn.Config(self.app(), log_level="warning", lifespan="on", loop="asyncio",
-                                ws="none")
+                                ws="none", timeout_graceful_shutdown=1)
         self._uvicorn = uvicorn.Server(config)
         self._thread = threading.Thread(target=self._uvicorn.run, kwargs={"sockets": [sock]},
                                         name="studio_render MCP", daemon=True)
@@ -264,6 +360,16 @@ class HttpServer:
                 raise OSError(f"The MCP server did not start on {self.host}:{self.port}.")
             time.sleep(0.02)
         return self
+
+    def sessions(self):
+        """The ids of the MCP sessions open on this server (clients connected)."""
+        # The session manager of the SDK keeps them; no public accessor in mcp 2.3.0
+        manager = getattr(self.server, "_session_manager", None)
+        return list(getattr(manager, "_server_instances", None) or ())
+
+    @property
+    def running(self):
+        return self._uvicorn is not None and self._thread is not None and self._thread.is_alive()
 
     def stop(self, timeout=5):
         if self._uvicorn is not None:

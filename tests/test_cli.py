@@ -180,6 +180,21 @@ def test_help_json_and_docs_without_target():
     assert _json_error(["docs", "read", "nothing"], 3)["code"] == "DOC_NOT_FOUND"
 
 
+def test_preferences_in_the_console(tmp_path, monkeypatch):
+    """preferences set/get are standalone: the console changes the .ini without a project (here a file of the test)."""
+    import controller as controller_module
+    path = str(tmp_path / "studio_render.ini")
+    monkeypatch.setattr(controller_module, "Preferences", lambda: Preferences(path))
+    assert _json_out(["preferences", "set", "--key", "mcp_port", "--value", "9100"])["mcp_port"] == 9100
+    assert _json_out(["preferences", "set", "--key", "mcp_enabled", "--value", "true"])["mcp_enabled"] is True
+    assert _json_out(["preferences", "set", "--key", "compression", "--value", "LZ10"])["compression"] == "LZ10"
+    data = _json_out(["preferences", "get"])
+    assert (data["mcp_port"], data["mcp_enabled"], data["compression"]) == (9100, True, "LZ10")
+    assert Preferences(path).mcp_port == 9100
+    error = _json_error(["preferences", "set", "--key", "mcp_port", "--value", "80"], 2)
+    assert error["code"] == "INVALID_ARGUMENT" and error["details"]["minimum"] == 1024
+
+
 def test_no_target_and_usage_errors():
     data = _json_error(["project", "info"], 2)
     assert data["code"] == "NO_TARGET" and data["details"]["instances"] == []

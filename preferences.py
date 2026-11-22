@@ -1,11 +1,15 @@
 """Settings kept between sessions in studio_render.ini, next to main.py (next to studio_render.exe once built)."""
 import configparser
 import os
-import sys
 
-# A built studio_render keeps its modules in _internal: the settings stay next to the exe the user sees
-FOLDER = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+import app_paths
+
+# A built studio_render keeps its modules in _internal: the settings stay next to the exes the user sees
+FOLDER = app_paths.app_folder()
 PATH = os.path.join(FOLDER, "studio_render.ini")
+
+# Ports an MCP server may take (Options > MCP server)
+PORTS = (1024, 65535)
 
 # The compressions of the addon's preferences (edit.common.COMPRESSIONS)
 COMPRESSIONS = ("BEST", "NONE", "LZ10", "HUFFMAN_4", "HUFFMAN_8", "RLE")
@@ -21,6 +25,8 @@ DEFAULTS = {
     ("home", "path"): "",
     ("home", "enabled"): True,
     ("engine", "default"): "",          # chosen at the first start, empty until then
+    ("mcp", "enabled"): False,          # the window serves agents (MCP server) from its start, without --mcp
+    ("mcp", "port"): 8765,              # port of that server (another free one when it is taken)
     ("mcp", "allow_scripts"): True,     # archive_edit runs the Python scripts of the agents
     ("edit", "compression"): "BEST",    # the export options of the addon, for the files the edits write
     ("edit", "best_pixel_format"): True,
@@ -54,6 +60,11 @@ class Preferences:
         if isinstance(default, bool):
             try:
                 return self.config.getboolean(section, key)
+            except ValueError:
+                return default
+        if isinstance(default, int):
+            try:
+                return self.config.getint(section, key)
             except ValueError:
                 return default
         return self.config.get(section, key)
@@ -128,6 +139,25 @@ class Preferences:
     @home_enabled.setter
     def home_enabled(self, value):
         self._set("home", "enabled", bool(value))
+
+    @property
+    def mcp_enabled(self):
+        """The window starts its MCP server when it starts (Options > MCP server); --mcp starts it anyway."""
+        return self._get("mcp", "enabled")
+
+    @mcp_enabled.setter
+    def mcp_enabled(self, value):
+        self._set("mcp", "enabled", bool(value))
+
+    @property
+    def mcp_port(self):
+        """Port of the window's MCP server (--mcp-port wins over it)."""
+        value = self._get("mcp", "port")
+        return value if PORTS[0] <= value <= PORTS[1] else DEFAULTS[("mcp", "port")]
+
+    @mcp_port.setter
+    def mcp_port(self, value):
+        self._set("mcp", "port", int(value))
 
     @property
     def allow_scripts(self):

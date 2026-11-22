@@ -208,6 +208,9 @@ list_game_cameras = "camera.list_game"
 "Options > Home project > Open the home project" = "project.open"
 "Options > Home project > Remove the home project" = { ops = ["preferences.set"], note = "key home_project, empty" }
 "Options > Default engine > *" = "engine.set_default"
+"Options > Editing > Compression > *" = { ops = ["preferences.set"], note = "key compression (archive.edit and the editing operations also take it per call)" }
+"Options > Editing > Best pixel format" = { ops = ["preferences.set"], note = "key best_pixel_format (also per call)" }
+"Options > MCP server..." = { ops = ["preferences.get", "preferences.set"], note = "opens McpDialog: keys mcp_enabled, mcp_port, allow_scripts" }
 
 # Context menus (right click) of the assets panel, the timeline and the player
 
@@ -347,6 +350,7 @@ AssetPlayer = { ops = ["render.frame", "render.contact_sheet"], note = "an asset
 ScriptEditor = ["script.get", "script.set_source"]
 ImageViewer = ["texture.get", "asset.thumbnail"]
 TextDialog = ["text.add", "text.update", "text.fonts", "text.check"]
+McpDialog = { ops = ["preferences.set"], note = "keys mcp_enabled, mcp_port, allow_scripts; starting / stopping the server, the client configuration and the clients connected stay in the window (an agent talks through that server)" }
 
 # Formats the editing library writes (edit.WRITABLE): their round-trip tests (tests/<file>::<function>) and their
 # public page (a docs topic under studio_mcp/docs/formats/)

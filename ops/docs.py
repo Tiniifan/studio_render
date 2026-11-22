@@ -4,10 +4,12 @@ the docstrings of the editing library: they never go stale). Only documents ship
 import os
 import re
 
+import app_paths
+
 from controller import ControllerError, StudioController
 from ops.registry import REGISTRY, operation, resource, type_name
 
-FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "studio_mcp", "docs")
+FOLDER = app_paths.data_path("studio_mcp", "docs")
 GENERATED = {"operations": "Every operation (MCP tool and console command) with its parameters, the resources and the "
                            "prompts, generated from the registry.",
              "editing": "Editing the files of an archive with archive_edit: the guide, examples and the API reference "
