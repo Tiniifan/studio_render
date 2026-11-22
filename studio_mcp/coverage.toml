@@ -47,6 +47,7 @@ engine_list = "engine.list"
 engine_updates = "engine.updates"
 ignore_update = "engine.ignore_update"
 install_engine = "engine.install"
+engine_job_result = { exclude = "internal", why = "the result (or error) of the install job engine.set, engine.set_default and project.open wait for" }
 update_engine = "engine.update"
 reload_engine = { exclude = "internal", why = "follows an engine install or change (engine.set, engine.install, engine.update)" }
 set_engine = "engine.set"

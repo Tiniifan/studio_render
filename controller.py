@@ -13,8 +13,9 @@ part of its own view itself: releasing the scene, thumbnails, redrawing. The ren
 
 Threads: the controller is used from one thread, its owner (the Qt thread in the window). Long work (reading archives,
 installing an engine) runs as a Job in a worker thread; what must run on the owner thread afterwards (cache
-invalidation, reloading the scene) is handed to call_on_owner. In the window that is a queued Qt call; headless it is
-a direct call.
+invalidation, reloading the scene) is handed to call_on_owner. In the window that is a queued Qt call, in a process
+without a window a call queued to its OwnerThread (studio_mcp/dispatch.py); without an owner loop it is a direct call.
+A method that waits for such a job on the owner thread does it through wait_job, which keeps the owner parts running.
 """
 import html
 import io
@@ -320,8 +321,10 @@ class StudioController:
 
     preferences: the settings of studio_render.ini (Preferences(), or one on another file for the tests).
     call_on_owner(fn): runs fn on the owner thread (default: at once, on the calling thread).
-    wait_job(job): waits on the owner thread for a background job without finish, such as the reading of archives
-    (default: job.wait(); the window keeps drawing behind a progress dialog).
+    wait_job(job): waits on the owner thread for a background job, such as the reading of archives or an engine
+    install, while the owner parts of jobs keep running there (the window keeps drawing behind a progress dialog).
+    Default: call_on_owner.wait_job when it has one (an OwnerThread), else job.wait() (enough without an owner loop,
+    where the owner parts run on the worker thread).
     clock: the clock of the playback (player.py): MonotonicClock in the window, a VirtualClock by default (headless).
 
     player (PlayerState) and camera (CameraState) hold the frame, the playback and the camera of the player."""
@@ -331,8 +334,9 @@ class StudioController:
         self.preferences = preferences if preferences is not None else Preferences()
         self.call_on_owner = call_on_owner or (lambda fn: fn())
         self._owner_loop = call_on_owner is not None     # call_on_owner reaches a thread that runs a loop
-        self.wait_job = wait_job or (lambda job: job.wait())
+        self.wait_job = wait_job or getattr(call_on_owner, "wait_job", None) or (lambda job: job.wait())
         self.jobs = Jobs(self.call_on_owner)
+        self._engine_jobs = []              # [(job, engine parts)] of the engine installs and updates started
 
         self.project_changed = Signal()     # (project): another project, new or opened
         self.assets_changed = Signal()      # (AssetsChange)
@@ -346,6 +350,7 @@ class StudioController:
         self.layers_changed = Signal()      # (LayersChange)
         self.success_changed = Signal()     # (success): the technique plays as a success or a failure
         self.preferences_changed = Signal() # (key): a setting of studio_render.ini changed (preferences_set)
+        self.installing = Signal()          # (job): an engine install or update started in a worker thread
 
         self.success = True                 # _success of the technique script in the preview (not saved)
         self.outlines = True                # how the player draws: outlines, fragment lighting
@@ -517,9 +522,10 @@ class StudioController:
         """Closes the project: an empty untitled project takes its place, with the same engine."""
         return self.new_project(discard_changes=discard_changes)
 
-    def open_project(self, path, discard_changes=False, install_engine=False):
+    def open_project(self, path, discard_changes=False, install_engine=False, wait=True):
         """Opens a .srp. Its engine is checked first: a project is not read with an engine that is not installed
-        (ENGINE_NOT_INSTALLED, or installed first with install_engine). An official template opens untitled."""
+        (ENGINE_NOT_INSTALLED, or installed first with install_engine, in a job: wait=False returns that job, whose
+        result is project_info, see install_engine). An official template opens untitled."""
         self._check_discard(discard_changes)
         name = os.path.basename(path)
         try:
@@ -534,7 +540,13 @@ class StudioController:
             if not install_engine:
                 raise ControllerError("ENGINE_NOT_INSTALLED", f"{name} is not opened: its engine {engine_id} is not "
                                                              "installed.", engine=engine_id, path=path)
-            self.install_engine(engine_id)
+            self._known_engine(engine_id)
+            return self._with_engine(engine_id, lambda: self._open_project(path, discard_changes), wait)
+        return self._open_project(path, discard_changes)
+
+    def _open_project(self, path, discard_changes):
+        self._check_discard(discard_changes)    # again after an install: the project may have changed meanwhile
+        name = os.path.basename(path)
         self.read_archives(project_module.project_archives(path))
         try:
             project = Project.load(path)
@@ -698,10 +710,23 @@ class StudioController:
             self.reload_engine()
         return {"installed": list(engine_ids)}
 
-    def _engine_job(self, kind, engine_ids, wait):
+    def _engine_job(self, kind, engine_ids, background):
+        """The job installing engine_ids (kind "install" or "update"): the running one that already installs them all,
+        or a new one. A new job first waits for the running jobs that install some of the same parts: the same
+        engine is never unzipped twice at once."""
+        parts = {part for engine_id in engine_ids for part in eleven.engine_parts(engine_id)}
+        running = [(job, job_parts) for job, job_parts in self._engine_jobs if not job.finished]
+        self._engine_jobs = running
+        for job, job_parts in running:
+            if parts <= job_parts:
+                return job
+        before = [job for job, job_parts in running if parts & job_parts]
         label = ("Installing " if kind == "install" else "Updating ") + ", ".join(engine_ids)
 
         def work(job):
+            for other in before:
+                job.set_progress(0, len(engine_ids), f"waiting for {other.label}")
+                other.wait()
             versions = {}
             for index, engine_id in enumerate(engine_ids):
                 job.set_progress(index, len(engine_ids), engine_id)
@@ -714,24 +739,71 @@ class StudioController:
             result["versions"] = versions
             return result
 
-        job = self.jobs.run(kind, label, work, finish, background=not wait)
-        if not wait:
+        job = self.jobs.run(kind, label, work, finish, background=background)
+        job.engines = list(engine_ids)
+        if not job.finished:
+            self._engine_jobs.append((job, parts))
+            self.installing.emit(job)
+        return job
+
+    def _wait_engine_job(self, job):
+        """Waits for an engine job on the owner thread without holding it (wait_job), then its result; a failed job
+        raises ENGINE_INSTALL_FAILED (or the ControllerError of its owner part)."""
+        if not job.finished:
+            self.wait_job(job)
+        return self.engine_job_result(job)
+
+    def engine_job_result(self, job):
+        """What an operation waiting for an engine job returns: the job (to_json) while it runs, its result once
+        done; a failed job raises its ControllerError, or ENGINE_INSTALL_FAILED."""
+        if not job.finished:
             return job.to_json()
         if job.status == FAILED:
-            names = ", ".join(engine_ids)
+            if isinstance(job.exception, ControllerError):
+                raise job.exception
+            names = ", ".join(getattr(job, "engines", [])) or job.label
             raise ControllerError("ENGINE_INSTALL_FAILED", f"{names} could not be installed: {job.error}",
                                   engine=names, job=job.id)
+        if job.status == CANCELLED:
+            raise ControllerError("CANCELLED", f"{job.label} was cancelled.", job=job.id)
         return job.result
 
-    def install_engine(self, engine_id, wait=True):
-        """Installs (or installs again) an engine from its zip; a composite engine installs its missing parts.
+    def _run_engine_job(self, kind, engine_ids, wait):
+        """Starts (or joins) an engine job: with wait, its result; without, the job (to_json). With an owner loop the
+        unzip always runs in a worker thread and the owner thread keeps running while it waits (wait_job)."""
+        job = self._engine_job(kind, engine_ids, background=self._owner_loop or not wait)
+        return self._wait_engine_job(job) if wait else job.to_json()
 
-        wait=True runs it now and returns the result; wait=False returns the job (see job_status)."""
+    def _with_engine(self, engine_id, then, wait):
+        """then() once engine_id is installed: the install runs (or the running one is joined) and then() follows on
+        the owner thread. wait=True returns then()'s result; wait=False returns a job whose result it is."""
+        install = self._engine_job("install", [engine_id], background=self._owner_loop or not wait)
+        if wait:
+            self._wait_engine_job(install)
+            return then()
+
+        def work(job):
+            while not install.wait(0.05):
+                job.set_progress(install.done, install.total, install.message)
+            job.set_progress(install.done, install.total, install.message)
+
+        def finish(_):
+            self.engine_job_result(install)
+            return then()
+
+        return self.jobs.run("install", install.label, work, finish, background=True).to_json()
+
+    def install_engine(self, engine_id, wait=True):
+        """Installs (or installs again) an engine from its zip; a composite engine installs its missing parts. An
+        install of the same engine already running is joined rather than started again.
+
+        wait=True returns the result once done (the owner thread keeps running meanwhile when it has a loop);
+        wait=False returns the job (see job_status)."""
         self._known_engine(engine_id)
         if eleven.engine_state(engine_id) == "missing":
             raise ControllerError("ENGINE_MISSING", f"The zip of {engine_id} is missing from studio_eleven/rendering/games.",
                                   engine=engine_id)
-        return self._engine_job("install", [engine_id], wait)
+        return self._run_engine_job("install", [engine_id], wait)
 
     def update_engine(self, engine_id, wait=True):
         """Installs the new version of an engine whose zip changed ("all": every engine with an update)."""
@@ -743,7 +815,7 @@ class StudioController:
             engine_ids = [part for part in eleven.engine_parts(engine_id) if eleven.game_manager().update_available(part)]
         if not engine_ids:
             raise ControllerError("NO_UPDATE", f"No update is available for {engine_id}.", engine=engine_id)
-        return self._engine_job("update", engine_ids, wait)
+        return self._run_engine_job("update", engine_ids, wait)
 
     def reload_engine(self):
         """Material bindings, programs and textures are made again (engine_changed: the window renders the thumbnails
@@ -751,36 +823,44 @@ class StudioController:
         self.project.scene.set_engine_all(self.project.engine_id)
         self.engine_changed.emit(self.project.engine_id)
 
-    def set_engine(self, engine_id, install_if_missing=False):
-        """The engine the project is drawn with."""
+    def set_engine(self, engine_id, install_if_missing=False, wait=True):
+        """The engine the project is drawn with. An engine to install first (install_if_missing) is installed in a
+        job: wait=False returns that job (its result is project_info), wait=True waits for it (see install_engine)."""
         if engine_id == self.project.engine_id:
             return self.project_info()
-        self._known_engine(engine_id)
-        state = eleven.engine_state(engine_id)
-        if state == "missing":
-            raise ControllerError("ENGINE_MISSING", f"Neither the zip nor the folder of {engine_id} is there.",
-                                  engine=engine_id)
-        if state != "ready":
-            if not install_if_missing:
-                raise ControllerError("ENGINE_NOT_INSTALLED", f"{engine_id} is downloaded but not installed.",
-                                      engine=engine_id)
-            self.install_engine(engine_id)
-        self.project.set_engine(engine_id)
-        self.reload_engine()
+        if self._needs_install(engine_id, install_if_missing):
+            return self._with_engine(engine_id, lambda: self._set_engine(engine_id), wait)
+        return self._set_engine(engine_id)
+
+    def _set_engine(self, engine_id):
+        if engine_id != self.project.engine_id:
+            self.project.set_engine(engine_id)
+            self.reload_engine()
         return self.project_info()
 
-    def set_default_engine(self, engine_id, install_if_missing=True):
-        """The preferred engine, kept in the .ini; an empty untitled project takes it at once."""
+    def _needs_install(self, engine_id, install_if_missing):
+        """Whether engine_id must be installed before it is used: ENGINE_MISSING without zip, ENGINE_NOT_INSTALLED
+        when it is not installed and install_if_missing is false."""
         self._known_engine(engine_id)
         state = eleven.engine_state(engine_id)
         if state == "missing":
             raise ControllerError("ENGINE_MISSING", f"Neither the zip nor the folder of {engine_id} is there.",
                                   engine=engine_id)
-        if state != "ready":
-            if not install_if_missing:
-                raise ControllerError("ENGINE_NOT_INSTALLED", f"{engine_id} is downloaded but not installed.",
-                                      engine=engine_id)
-            self.install_engine(engine_id)
+        if state == "ready":
+            return False
+        if not install_if_missing:
+            raise ControllerError("ENGINE_NOT_INSTALLED", f"{engine_id} is downloaded but not installed.",
+                                  engine=engine_id)
+        return True
+
+    def set_default_engine(self, engine_id, install_if_missing=True, wait=True):
+        """The preferred engine, kept in the .ini; an empty untitled project takes it at once. An install runs as in
+        set_engine (wait=False: the job)."""
+        if self._needs_install(engine_id, install_if_missing):
+            return self._with_engine(engine_id, lambda: self._set_default_engine(engine_id), wait)
+        return self._set_default_engine(engine_id)
+
+    def _set_default_engine(self, engine_id):
         self.preferences.engine = engine_id
         project = self.project
         if project.path is None and not project.items and project.engine_id != engine_id:

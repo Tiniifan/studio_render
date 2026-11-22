@@ -79,7 +79,9 @@ object > *Animation*, or the animation > *Animate*.
 ### Engines
 
 The *Engine* menu switches the rendering engine (IE4, IE5, etc.) for the whole project.
-*Options > Default engine* sets the engine for new projects.
+*Options > Default engine* sets the engine for new projects. An engine that is not installed yet is installed
+from its zip when chosen, behind a progress dialog; the window keeps drawing meanwhile, also when an agent asks for
+the install.
 
 **IE4+IE5 · Inazuma Eleven Go Extended** is a dual engine: each archive is rendered in IE4 if IE4
 knows all its render programs, otherwise IE5. This is used for Miximax heads (RGB mask + palette), so

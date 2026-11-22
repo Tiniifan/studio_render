@@ -1,4 +1,5 @@
 """The window: assets, player (OpenGL view drawn by moderngl) and timeline, in Qt."""
+import html
 import os
 import sys
 import time
@@ -2330,6 +2331,7 @@ class MainWindow(QtWidgets.QMainWindow):
         controller.layers_changed.connect(self._layers_changed)
         controller.success_changed.connect(self._success_changed)
         controller.preferences_changed.connect(self._preferences_changed)
+        controller.installing.connect(self._installing)
 
         self._apply_preferences()
         self._open_arguments(args)
@@ -2879,8 +2881,29 @@ class MainWindow(QtWidgets.QMainWindow):
         if index >= 0:
             self.engine_box.setCurrentIndex(index)
 
+    def _installing(self, job):
+        """An engine install started (from a menu or by an agent): told by a toast, and again at its end. The unzip
+        runs in a worker thread: the window keeps drawing and answering meanwhile."""
+        self.show_toast(f"{html.escape(job.label)}…")
+        timer = QtCore.QTimer(self, interval=200)
+
+        def poll():
+            if not job.finished:
+                return
+            timer.stop()
+            timer.deleteLater()
+            names = ", ".join(getattr(job, "engines", [])) or job.label
+            if job.status == "done":
+                self.show_toast(f"<b style='color:{ACCENT}'>{html.escape(names)}</b> installed")
+            else:
+                self.show_toast(f"<b style='color:{ACCENT}'>{html.escape(names)}</b> could not be installed")
+
+        timer.timeout.connect(poll)
+        timer.start()
+
     def _install(self, engine_id, update=False):
-        """Installs (or updates) an engine behind a wait cursor; False, after telling why, when it failed."""
+        """Installs (or updates) an engine behind a progress dialog (the unzip runs in a worker thread, see _wait_job);
+        False, after telling why, when it failed."""
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
             if update:
@@ -2938,18 +2961,19 @@ class MainWindow(QtWidgets.QMainWindow):
             self.import_files(paths)
 
     def _wait_job(self, job):
-        """The wait_job of the controller: the reading of archives runs while the window keeps running behind a
-        progress dialog (the wait cursor is lifted meanwhile); other jobs behind the wait cursor only."""
+        """The wait_job of the controller: the reading of archives and the engine installs run while the window keeps
+        running behind a progress dialog (the wait cursor is lifted meanwhile); other jobs behind the wait cursor
+        only."""
         if job.finished:
             return
         loop = QtCore.QEventLoop()
         timer = QtCore.QTimer(interval=50)
         dialog = None
         cursor = QtWidgets.QApplication.overrideCursor() is not None
-        if job.kind == "read":
+        if job.kind in ("read", "install", "update"):
             if cursor:
                 QtWidgets.QApplication.restoreOverrideCursor()
-            dialog = QtWidgets.QProgressDialog("Reading the archives…", None, 0, max(job.total, 1), self)
+            dialog = QtWidgets.QProgressDialog(f"{job.label}…", None, 0, max(job.total, 1), self)
             dialog.setWindowTitle(APP)
             dialog.setWindowModality(QtCore.Qt.WindowModal)
             dialog.setMinimumDuration(400)
@@ -2959,10 +2983,12 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
 
         def poll():
-            if dialog is not None:
+            if dialog is not None and (job.kind == "read" or job.total > 1):
                 dialog.setMaximum(max(job.total, 1))
                 dialog.setValue(job.done)
                 dialog.setLabelText(f"{job.label}… {job.done} / {job.total}")
+            elif dialog is not None:
+                dialog.setMaximum(0)     # one engine: no steps to count, a busy bar
             if job.finished:
                 loop.quit()
 

@@ -1,6 +1,6 @@
 """Operations on the project: what it is, new, open, save, close."""
 from controller import StudioController
-from ops.registry import operation, resource
+from ops.registry import job_result, operation, resource
 
 
 @operation("project.info")
@@ -26,20 +26,29 @@ def project_new(ctl: StudioController, engine: str | None = None, discard_change
     return ctl.new_project(engine, discard_changes=discard_changes)
 
 
-@operation("project.open", mutates=True)
-def project_open(ctl: StudioController, path: str, discard_changes: bool = False, install_engine: bool = False) -> dict:
+@operation("project.open", mutates=True, long=True)
+def project_open(ctl: StudioController, path: str, discard_changes: bool = False, install_engine: bool = False,
+                 wait: bool = True, timeout: float | None = None) -> dict:
     """Opens a studio_render project (.srp) in place of the current one, and returns project_info.
 
-    Reading its archives can take seconds. An official template opens untitled. Errors: UNSAVED_CHANGES (the current
-    project has changes: save it, or pass discard_changes), ENGINE_NOT_INSTALLED (pass install_engine),
-    ENGINE_MISSING, PROJECT_INVALID, PROJECT_VERSION, OPEN_FAILED.
+    Reading its archives can take seconds. An official template opens untitled. Installing its engine first
+    (install_engine) runs in a job (seconds; the window keeps answering, an install of that engine already running is
+    joined): by default the call returns project_info once the project is open; with wait=false, or when the timeout
+    runs out first, it returns the job ({id, kind "install", status, progress...}, see job_status, job_wait), whose
+    result is project_info. Errors: UNSAVED_CHANGES (the current project has changes: save it, or pass
+    discard_changes), ENGINE_NOT_INSTALLED (pass install_engine), ENGINE_MISSING, ENGINE_INSTALL_FAILED,
+    PROJECT_INVALID, PROJECT_VERSION, OPEN_FAILED.
 
     Args:
         path: absolute path of the .srp file.
         discard_changes: drop the unsaved changes of the current project instead of refusing.
         install_engine: install the engine of the project from its bundled zip when it is not installed.
+        wait: wait for the engine install and the opening; false returns the install job at once (only when an
+            install is needed: otherwise the project opens and project_info is returned).
+        timeout: seconds to wait at most for the install; the job keeps running after it and is returned.
     """
-    return ctl.open_project(path, discard_changes=discard_changes, install_engine=install_engine)
+    return job_result(ctl, ctl.open_project(path, discard_changes=discard_changes, install_engine=install_engine,
+                                            wait=False), wait, timeout)
 
 
 @operation("project.save", mutates=True)

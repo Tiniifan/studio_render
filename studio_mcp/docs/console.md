@@ -12,7 +12,7 @@ The console runs the same operations as the MCP server, one command per operatio
 * `--args '{"frames": [0, 30, 60]}'` passes arguments as one JSON object (the options win over it).
 * A parameter not given keeps the operation's default.
 * An operation returning an image (`render frame`, `render contact-sheet`, `asset thumbnail`) writes it to `--out FILE.png` (a temporary file by default) and prints its path.
-* A long operation (`engine install`, `render export-mp4`) shows its progress on stderr in a terminal; `--no-wait` returns the job at once (`job wait job-3` later).
+* A long operation (`engine install`, `render export-mp4`) shows its progress on stderr in a terminal; `--no-wait` returns the job at once (`job wait job-3` later). `engine set --install-if-missing`, `engine set-default` and `project open --install-engine` are long too: they print their normal result once the engine is installed, or the install job with `--no-wait` or when `--timeout` runs out (the job keeps running). An attached window keeps drawing and answering while the engine unzips.
 
 ## Targets
 

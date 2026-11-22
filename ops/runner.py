@@ -76,16 +76,24 @@ async def invoke(registry, name, arguments, controller, submit, progress=None):
     kwargs = op.validate(arguments)
     result = await on_owner(submit, op.function, controller, **kwargs)
     if isinstance(result, Pending):
-        result = await wait_pending(result, submit)
+        # Already waited for: a Pending's result is final (a job still running after its timeout included)
+        return await wait_pending(result, submit, progress)
     if op.long and isinstance(result, dict) and "id" in result and kwargs.get("wait", True):
         result = await follow_job(controller, result["id"], kwargs.get("timeout"), progress)
     return result
 
 
-async def wait_pending(pending, submit):
-    """The result of a Pending, its done() polled on the owner thread without holding it."""
+async def wait_pending(pending, submit, progress=None):
+    """The result of a Pending, its done() polled on the owner thread without holding it; the progress of its job,
+    when it has one, is reported."""
     deadline = None if pending.timeout is None else time.monotonic() + pending.timeout
+    job, reported = pending.job, None
     while not await on_owner(submit, pending.done):
+        if progress is not None and job is not None:
+            state = (job.done, job.total, job.message)
+            if state != reported and (job.total or job.done):
+                reported = state
+                await progress(float(job.done), float(job.total) if job.total else None, job.message or None)
         if deadline is not None and time.monotonic() >= deadline:
             return await on_owner(submit, pending.result, True)
         await asyncio.sleep(PENDING_POLL)

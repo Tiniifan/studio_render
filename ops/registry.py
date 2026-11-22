@@ -23,7 +23,8 @@ own process when no target (session, window, .srp) is given.
 
 long=True: the operation starts a controller job and returns its JSON (job.to_json(), with "id"). The caller follows
 the job to its end (progress notifications in MCP), unless the call passes wait=False; a timeout parameter, when the
-operation has one, bounds the wait (seconds).
+operation has one, bounds the wait (seconds). A long operation whose result is not the job (engine.set installing
+the engine first) returns a Pending over the job instead (see job_result), and the job itself with wait=False.
 
 A result that is reached later (player.play until a frame, in the window's real time) is a Pending: the caller waits
 for it without holding the owner thread (runner.py), then returns its result.
@@ -56,12 +57,14 @@ class Image:
 
 class Pending:
     """A result not reached yet: done() and result(timed_out) run on the owner thread; the caller polls done() until
-    it is true or timeout seconds passed, then returns result(timed_out)."""
+    it is true or timeout seconds passed, then returns result(timed_out). job: the controller job it waits for, if
+    any (its progress is reported)."""
 
-    def __init__(self, done, result, timeout=None):
+    def __init__(self, done, result, timeout=None, job=None):
         self.done = done
         self.result = result
         self.timeout = timeout
+        self.job = job
 
     def wait(self, sleep=None):
         """Waits on the calling thread (the owner, when nothing else must run on it meanwhile): the result."""
@@ -72,6 +75,18 @@ class Pending:
                 return self.result(True)
             (sleep or time.sleep)(0.02)
         return self.result(False)
+
+
+def job_result(ctl, result, wait=True, timeout=None):
+    """The result of an operation that may have started a job whose result is the operation's (engine.set installing
+    the engine first): a plain result as it is; a job (dict with "id") as it is without wait, else a Pending that
+    gives the job's result once done (its errors raised: ctl.engine_job_result), or the job still running after
+    timeout seconds."""
+    if not wait or not (isinstance(result, dict) and "id" in result and "status" in result):
+        return result
+    job = ctl.jobs.get(result["id"])
+    return Pending(lambda: job.finished, lambda timed_out: ctl.engine_job_result(job),
+                   None if timeout is None else max(0.0, float(timeout)), job)
 
 
 def parse_docstring(text):
@@ -205,6 +220,9 @@ class Operation:
         """Validates the arguments and runs the operation on the calling thread (the owner of the controller); a
         Pending result is waited for here."""
         result = self.function(controller, **self.validate(arguments))
+        if isinstance(result, Pending) and result.job is not None and result.timeout is None:
+            # The job may finish on this thread: wait without holding it
+            controller.wait_job(result.job)
         return result.wait() if isinstance(result, Pending) else result
 
     def to_json(self):
