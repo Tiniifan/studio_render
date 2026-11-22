@@ -17,6 +17,10 @@ The 3DS draws with the PICA200 GPU: a fixed fragment pipeline (texture combiners
 
 Textures are sRGB: the shader works on the stored values and writes display values, blended in display space like the 3DS. Mipmaps follow StudioRender's atlas layout.
 
+## Draw order
+
+The meshes of every visible model go into one queue (`Scene.draw_list`), sorted as the game sorts it: by **bucket** (the low byte of the mesh's draw priority, 0 to 63; a mesh of bucket 64 or more is never drawn), then by **rank in the bucket** inside its model (file order), then by **order of the model** in the project. An archive loaded after another therefore does not cover it when its buckets are lower: the meshes of `whs0001_ef3.xc` in bucket 38 are drawn before those of `whs0001_ef2.xc` in bucket 42. The outlines of a model are drawn right before its first mesh in the queue; they write no depth, so a mesh drawn after them covers them where it is behind. That is why the **map** (`asset_set_map`, one per project: the stadium) is drawn before the queue: its meshes would otherwise be queued after the characters and cover their outlines.
+
 ## Debugging a material
 
 Read-only operations show what StudioRender draws with. Start from the mesh that looks wrong:

@@ -553,3 +553,19 @@ def test_template_project(fixtures, engine, controller):
         if not controller.project.can_remove(asset):
             _code("LOCKED_ASSET", controller.remove_asset, asset.path)
             break
+
+
+def test_map_label(fixtures, engine, controller, events, tmp_path):
+    model_path = controller.import_files([fixtures.path("model")])["added"][0]
+    controller.import_bytes("green.png", _png())
+    assert controller.project_info()["map"] is None
+    assert controller.set_map(model_path)["map"] == model_path
+    assert events.last("assets_changed")[0].reason == "map"
+    assert controller.asset_get(model_path)["map"] is True
+    assert controller.asset_get("green.png")["map"] is False
+    _code("NOT_A_MODEL", controller.set_map, "green.png")
+    assert controller.project_info()["map"] == model_path
+    path = str(tmp_path / "map.srp")
+    controller.save_project(path)
+    assert controller.open_project(path)["map"] == model_path
+    assert controller.set_map(None)["map"] is None

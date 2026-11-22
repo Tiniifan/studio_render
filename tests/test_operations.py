@@ -296,6 +296,9 @@ def test_custom_objects_and_animations(scene):
     refused(controller, "animation.bind", "NOT_AN_ANIMATION", animation_path=camera_path, target_path="hero")
     refused(controller, "animation.unbind", "NOT_BOUND", animation_path=animation_path, target_path="hero")
 
+    assert call(controller, "asset.set_map", path=model_path)["map"] == model_path
+    refused(controller, "asset.set_map", "NOT_A_MODEL", path=camera_path)
+    assert call(controller, "asset.set_map")["map"] is None
     assert call(controller, "role.set", path="hero", role="map")["role"] == "map"
     refused(controller, "role.set", "INVALID_ARGUMENT", path="hero", role="a b")
     refused(controller, "template.set_swapped", "NO_TEMPLATE", swapped=True)

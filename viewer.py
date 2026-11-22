@@ -3143,8 +3143,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.controller.set_reference_script(asset.path)
 
     def set_map(self, asset):
-        self.project.set_map(asset)
-        self.scene_changed()
+        self.controller.set_map(asset.path if asset is not None else None)
 
     def toggle_visible(self, asset):
         self.controller.set_visible(asset.path, not asset.visible)

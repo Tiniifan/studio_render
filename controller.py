@@ -235,7 +235,7 @@ class AssetsChange:
     to select (None: the selection stays)."""
 
     def __init__(self, reason, added=(), removed=(), thumbnails=(), release=False, select=None):
-        self.reason = reason        # "import", "replace", "remove", "rename", "visible", "reference"
+        self.reason = reason        # "import", "replace", "remove", "rename", "visible", "reference", "map"
         self.added = list(added)
         self.removed = list(removed)
         self.thumbnails = list(thumbnails)
@@ -415,6 +415,7 @@ class StudioController:
             "accepted_imports": project.template.accepted() if project.template is not None
                                                                 and project.template.imports is not None else None,
             "reference_script": project.reference.path if project.reference is not None else None,
+            "map": project.map.path if project.map is not None else None,
             "assets": [asset.path for asset in project.items],
             "asset_count": sum(1 for _ in project.walk()),
             "bindings": [{"animation": source.path, "target": target.path} for source, target in project.bindings],
@@ -435,6 +436,7 @@ class StudioController:
             "visible": asset.visible,
             "lock": asset.lock,
             "role": asset.role,
+            "map": project.map is asset,
             "error": asset.error,
             "picture": asset.is_picture,
             "source_path": asset.source_path,
@@ -1080,6 +1082,18 @@ class StudioController:
             raise ControllerError("NOT_A_SCRIPT", f"{asset.name} is not a Squirrel script of the project.", path=asset.path)
         self.project.set_reference(asset)
         self.assets_changed.emit(AssetsChange("reference"))
+        return self.project_info()
+
+    def set_map(self, path):
+        """Labels an asset with meshes as the map (the stadium), drawn before the other models; None removes the
+        label. A project has one map: labelling another asset moves it."""
+        asset = self.find(path) if path else None
+        if asset is not None and not self.project.can_be_map(asset):
+            raise ControllerError("NOT_A_MODEL", f"{asset.name} cannot be the map: label an archive or a package with "
+                                  f"meshes of its own (not a {asset.kind}).",
+                                  path=asset.path, kind=asset.kind)
+        self.project.set_map(asset)
+        self.assets_changed.emit(AssetsChange("map"))
         return self.project_info()
 
     def export_asset_native(self, path, dest, overwrite=False):

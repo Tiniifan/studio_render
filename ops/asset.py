@@ -142,6 +142,20 @@ def asset_set_reference_script(ctl: StudioController, path: str) -> dict:
     return ctl.set_reference_script(path)
 
 
+@operation("asset.set_map", mutates=True)
+def asset_set_map(ctl: StudioController, path: str | None = None) -> dict:
+    """Labels an asset as the map (the stadium of the scene), as Asset > Map of the window: its meshes are drawn before
+    the queue of the other models, so that the outlines of the characters, which write no depth, are not covered by
+    the stadium. A project has one map: labelling another asset moves the label. Saved with the project; the scene is
+    drawn again. Returns project_info (its "map"). Errors: ASSET_NOT_FOUND, NOT_A_MODEL (no meshes: a script, an
+    image, an animation, a custom object).
+
+    Args:
+        path: path of an archive or package with meshes; null removes the label.
+    """
+    return ctl.set_map(path)
+
+
 @operation("asset.formats")
 def asset_formats(ctl: StudioController, path: str) -> dict:
     """The common formats asset_export converts an asset to, the first one being its default: ["dae", "fbx", "obj"]
