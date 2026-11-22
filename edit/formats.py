@@ -216,8 +216,9 @@ class ShaderBinary:
         self.shader = shader
 
     def glsl(self, program_index=0):
-        return eleven.vertex_binary().make_vertex_glsl(eleven.shdc_bytes(self.shader), program_index) \
-            if hasattr(eleven, "shdc_bytes") else _glsl(self.shader, program_index)
+        """StudioRender's GLSL vertex stage of a program (vertex_binary.make_vertex_glsl), from the shader as it is
+        now (shdc.write_shdc); raises on an instruction StudioRender cannot write."""
+        return eleven.vertex_binary().make_vertex_glsl(_shdc().write_shdc(self.shader), program_index)
 
     def summary(self):
         return {"file": self.file, "version": self.shader.get("version"), "code_words": len(self.shader["code"]),

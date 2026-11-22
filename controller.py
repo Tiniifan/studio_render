@@ -1841,6 +1841,450 @@ class StudioController:
             if found.material in archive.material_names() else None
         return data
 
+    # Render introspection: what StudioRender draws with (render_info.py), read only
+
+    def _render_engines(self, engine_id=None):
+        """(engine id, the studio_eleven engines a lookup tries in order): the engine given (or the project's), or
+        the two of a composite engine. ENGINE_UNKNOWN / ENGINE_NOT_INSTALLED otherwise."""
+        engine_id = engine_id or self.project.engine_id
+        if engine_id not in eleven.engine_ids() and engine_id not in eleven.COMPOSITE_ENGINES:
+            raise ControllerError("ENGINE_UNKNOWN", f"There is no engine {engine_id}.", engine=engine_id)
+        try:
+            eleven.ensure_game(engine_id)
+        except eleven.EngineUnavailable as error:
+            raise ControllerError("ENGINE_NOT_INSTALLED", str(error), engine=engine_id)
+        return engine_id, list(eleven.engine_parts(engine_id))
+
+    def _engine_lookup(self, engine_id, find):
+        """find(part) on each engine of engine_id until one has the resource; the result gets "engine"."""
+        import render_info
+        engine_id, parts = self._render_engines(engine_id)
+        missing = None
+        for part in parts:
+            try:
+                return dict(find(part), engine=part)
+            except render_info.InfoError as error:
+                missing = missing or error
+        raise ControllerError(missing.code, missing.message, **missing.details)
+
+    def render_engine_resources(self, engine_id=None):
+        """The render data of an installed engine (the project's by default); a composite engine gives its parts."""
+        import render_info
+        engine_id, parts = self._render_engines(engine_id)
+        if len(parts) == 1:
+            return render_info.engine_resources(engine_id)
+        return {"engine": engine_id, "composite": True, "parts": [render_info.engine_resources(part) for part in parts]}
+
+    def render_default_get(self, engine_id=None, name=None, hash=None):
+        """A render default of an engine by name ("#FIX_TON_12_SIL") or by render program hash (int or "0x...")."""
+        import render_info
+        if (name is None) == (hash is None):
+            raise ControllerError("INVALID_ARGUMENT", "Give either name or hash.")
+        program_hash = None
+        if hash is not None:
+            try:
+                program_hash = int(hash, 16) if isinstance(hash, str) else int(hash)
+            except ValueError:
+                raise ControllerError("INVALID_ARGUMENT", f"{hash!r} is not a hash (0x1234ABCD).", parameter="hash")
+        return self._engine_lookup(engine_id, lambda part: render_info.render_default(part, name, program_hash))
+
+    def _archive_resource(self, path, file, read):
+        """read(archive) on an archive asset, an EditError (no such file) as FILE_NOT_FOUND."""
+        import edit
+        import render_info
+        asset, archive = self._open_archive(path)
+        try:
+            return dict(read(archive), asset=asset.path)
+        except edit.EditError as error:
+            raise ControllerError("FILE_NOT_FOUND", str(error), path=asset.path, file=file)
+        except render_info.InfoError as error:
+            raise ControllerError(error.code, error.message, path=asset.path, **error.details)
+        except ControllerError:
+            raise
+        except Exception as error:
+            raise ControllerError("READ_FAILED", f"{asset.name}: {file} could not be read: {error}", path=asset.path,
+                                  file=file)
+
+    @staticmethod
+    def _resource_source(name, asset_path, file):
+        if asset_path is None and name is None:
+            raise ControllerError("INVALID_ARGUMENT", "Give name (a resource of the engine) or asset_path and file "
+                                                      "(a file of an archive).")
+        if asset_path is not None and file is None:
+            raise ControllerError("INVALID_ARGUMENT", "With asset_path, give file.", parameter="file")
+
+    def render_combiner_get(self, engine_id=None, name=None, asset_path=None, file=None):
+        """A combiner of an engine (name) or of the render library of an archive (asset_path + file, a .cmb by
+        file, name or index): its stages, the program built from them and its GLSL."""
+        import render_info
+        self._resource_source(name, asset_path, file)
+        if asset_path is None:
+            return self._engine_lookup(engine_id, lambda part: render_info.engine_combiner(part, name))
+
+        def read(archive):
+            combiner = archive.combiner(_key(file))
+            return render_info.combiner(list(combiner.stages), combiner.name, f"archive file {combiner.file}")
+        return self._archive_resource(asset_path, file, read)
+
+    def render_atr_get(self, engine_id=None, name=None, asset_path=None, file=None):
+        """An ATR render state: a preset of an engine (name) or the .atr of an archive (asset_path + file: the .atr
+        file or the name of its material), decoded and resolved as the draw uses it."""
+        import render_info
+        self._resource_source(name, asset_path, file)
+        if asset_path is None:
+            return self._engine_lookup(engine_id, lambda part: render_info.engine_atr(part, name))
+
+        def read(archive):
+            atr_file = file
+            if not str(file).lower().endswith(".atr"):
+                material = archive.material(_key(file))
+                if material.atr_file is None:
+                    raise render_info.InfoError("FILE_NOT_FOUND", f"The material {material.name} has no .atr.",
+                                                file=file)
+                atr_file = material.atr_file
+            part = eleven.engine_parts(engine_id or self.project.engine_id)[0]
+            version = eleven.engines().get_engine(part).file_version
+            data = render_info.archive_atr(archive.raw(atr_file), atr_file, version)
+            data["materials"] = [name for name in archive.material_names()
+                                 if archive.material(name).atr_file == atr_file]
+            return data
+        return self._archive_resource(asset_path, file, read)
+
+    def render_lut_get(self, engine_id=None, name=None, asset_path=None, file=None, values=True):
+        """A lighting table of an engine (name) or of the render library of an archive (asset_path + file)."""
+        import render_info
+        self._resource_source(name, asset_path, file)
+        if asset_path is None:
+            return self._engine_lookup(engine_id, lambda part: render_info.engine_lut(part, name, values))
+
+        def read(archive):
+            table = archive.lut(_key(file))
+            return render_info.lut(table.lut, table.name, f"archive file {table.file}", values)
+        return self._archive_resource(asset_path, file, read)
+
+    def render_gls_get(self, name, engine_id=None):
+        """A shipped GLSL source of an engine: VTX000, FRG001, GEO000..."""
+        import render_info
+        return self._engine_lookup(engine_id, lambda part: render_info.gls(part, name))
+
+    def render_vertex_program_get(self, engine_id=None, name=None, asset_path=None, shdc=None, program_index=0):
+        """A vertex program: of an engine (name), or of an archive: a vertex shader binary (asset_path + shdc, the
+        SHDnnn.shdc by file or index, and program_index) or a vertex program of its render library (asset_path +
+        name: its binary and program are looked up)."""
+        import render_info
+        if asset_path is None:
+            if name is None:
+                raise ControllerError("INVALID_ARGUMENT", "Give name, or asset_path with shdc or name.")
+            return self._engine_lookup(engine_id, lambda part: render_info.engine_vertex_program(part, name))
+        if (shdc is None) == (name is None):
+            raise ControllerError("INVALID_ARGUMENT", "With asset_path, give either shdc or name.")
+
+        def read(archive):
+            index = int(program_index)
+            binary = shdc
+            if name is not None:
+                vertex_binary = eleven.vertex_binary()
+                programs = archive.res.library.get("vertex_programs", [])
+                entry = next((item for item in programs if item["name"] == name), None)
+                if entry is None:
+                    raise render_info.InfoError("RESOURCE_NOT_FOUND", f"{archive.name} has no vertex program {name}.",
+                                                name=name, available=[item["name"] for item in programs])
+                binary = f"SHD{vertex_binary.get_binary_index(entry['data']):03d}.shdc"
+                index = vertex_binary.get_program_index(entry["data"])
+            found = archive.shader(_key(binary))
+            data = render_info.shader_binary(archive.raw(found.file), found.file, index)
+            if name is not None:
+                data["name"] = name
+            return data
+        return self._archive_resource(asset_path, shdc or name, read)
+
+    def _asset_mesh(self, path, mesh):
+        """(asset, model part, mesh, drawing engine) of a mesh of a model asset, by name or index (in the order of
+        mesh_summary, over the archives of the model)."""
+        asset = self._get(path)
+        if asset.model is None:
+            raise ControllerError("NOT_A_MODEL", f"{asset.name} has no meshes (a {asset.kind}).", path=asset.path,
+                                  kind=asset.kind)
+        meshes = [(part, each) for part in asset.model.walk() for each in part.meshes]
+        key = _key(mesh)
+        if isinstance(key, int):
+            if not 0 <= key < len(meshes):
+                raise ControllerError("MESH_NOT_FOUND", f"{asset.name} has {len(meshes)} meshes, no index {key}.",
+                                      path=asset.path, meshes=[each.name for _, each in meshes])
+            part, found = meshes[key]
+        else:
+            match = [item for item in meshes if item[1].name == key]
+            if not match:
+                raise ControllerError("MESH_NOT_FOUND", f"{asset.name} has no mesh {mesh!r}.", path=asset.path,
+                                      meshes=[each.name for _, each in meshes])
+            part, found = match[0]
+        entry = next((each for each in self.project.scene.entries if each.owner is asset and each.model is part), None)
+        if entry is not None:
+            engine_id = entry.engine_id
+        else:
+            engine_id = eleven.drawing_engine(getattr(asset, "engine", None) or self.project.engine_id, part)
+        return asset, part, found, engine_id
+
+    def render_material_inspect(self, path, mesh, lighting=None, compile=True, sources=True):
+        """Everything the renderer decides to draw a mesh (renderer.MaterialBinding): the drawing engine, the render
+        program (the archive's library or an engine render default), the combiner program and GLSL, textures and
+        samplers, palette, lighting, LUTs, render state, shader options and the final vertex and fragment sources.
+        compile: compile them in the context without a window as the renderer does (the vertex stage of an archive
+        falls back on StudioRender's when it does not compile). lighting: as the player draws when None."""
+        import render_info
+        asset, part, found, engine_id = self._asset_mesh(path, mesh)
+        lit = self.lighting if lighting is None else bool(lighting)
+        try:
+            data, binding, options = render_info.material_binding(engine_id, part, found, lit)
+        except Exception as error:
+            traceback.print_exc()
+            raise ControllerError("READ_FAILED", f"{asset.name}: the material of {found.name} could not be resolved: "
+                                                 f"{error}", path=asset.path)
+        data = dict(data, asset=asset.path, archive=part.name, project_engine=self.project.engine_id)
+        if compile and data["vertex_source"] is not None:
+            data["compile"] = self._compile_sources(data["vertex_source"], data["fragment_source"], data["vertex_kind"],
+                                                    options)
+        if not sources:
+            for key in ("vertex_source", "fragment_source"):
+                if data[key] is not None:
+                    data[key] = f"({len(data[key])} characters, sources=true to read them)"
+        return jsonable(data)
+
+    def _compile_sources(self, vertex, fragment, kind, options):
+        """{ok, vertex_used, errors} of compiling the sources of a mesh as renderer.Renderer.program does."""
+        stages = [(kind, vertex)]
+        if kind == "archive":
+            stages.append(("studio_render", eleven.shaders().vertex_source(options)))
+        errors = []
+        ctx = self.offscreen().ctx
+        with ctx:
+            for name, stage in stages:
+                try:
+                    program = ctx.program(vertex_shader="#version 330 core\n" + stage,
+                                          fragment_shader="#version 330 core\n" + fragment)
+                    program.release()
+                    return {"ok": True, "vertex_used": name, "errors": errors}
+                except Exception as error:
+                    errors.append({"vertex": name, "error": str(error).strip()})
+        return {"ok": False, "vertex_used": None, "errors": errors}
+
+    def render_lighting_get(self):
+        """The lighting the player draws with: the switch (player_set_display), the light StudioRender puts in every
+        scene, and the scene ambient of each engine of the project."""
+        engine_id, parts = self._render_engines(self.project.engine_id)
+        return {"lighting": self.lighting, "outlines": self.outlines,
+                "lights": [eleven.lighting().default_light()],
+                "scene_ambient": {part: eleven.engines().get_scene_ambient(part) for part in parts},
+                "engine": engine_id,
+                "note": "The light and the scene ambients are fixed by StudioRender; player_set_display(lighting=...) "
+                        "switches the fragment lighting on or off."}
+
+    # Exports of files: the files of an archive, textures, cameras and animations as JSON, packages for the game
+
+    @staticmethod
+    def _export_target(dest, name, overwrite):
+        """(absolute path, temporary) of the file an export writes: dest is a file, an existing folder (the file is
+        named name) or None (a new temporary folder). FILE_EXISTS / INVALID_ARGUMENT (no such folder)."""
+        temporary = dest is None
+        if temporary:
+            dest = tempfile.mkdtemp(prefix="studio_render_export_")
+        if os.path.isdir(dest):
+            dest = os.path.join(dest, name)
+        dest = os.path.abspath(dest)
+        if not os.path.isdir(os.path.dirname(dest)):
+            raise ControllerError("INVALID_ARGUMENT", f"The folder of {dest} does not exist.", path=dest)
+        if os.path.exists(dest) and not overwrite:
+            raise ControllerError("FILE_EXISTS", f"{dest} already exists.", path=dest)
+        return dest, temporary
+
+    @staticmethod
+    def _export_folder(dest_dir, prefix="studio_render_export_"):
+        """(absolute folder, temporary): dest_dir (made when missing, its parent must exist) or a new temporary one."""
+        if dest_dir is None:
+            return tempfile.mkdtemp(prefix=prefix), True
+        folder = os.path.abspath(dest_dir)
+        if not os.path.isdir(folder):
+            if not os.path.isdir(os.path.dirname(folder)):
+                raise ControllerError("INVALID_ARGUMENT", f"The folder of {folder} does not exist.", path=folder)
+            os.makedirs(folder)
+        return folder, False
+
+    @staticmethod
+    def _write(path, data):
+        try:
+            with open(path, "wb") as stream:
+                stream.write(data)
+        except OSError as error:
+            raise ControllerError("EXPORT_FAILED", f"{path} could not be written: {error}", path=path)
+
+    def archive_export_file(self, path, file, dest=None, overwrite=False):
+        """Writes one file of an archive as it is stored in it (.prm, .xi, .mtr, .mtn2...)."""
+        asset, archive = self._open_archive(path)
+        if file not in archive.files:
+            raise ControllerError("FILE_NOT_FOUND", f"{asset.name} has no file {file}.", path=asset.path, file=file,
+                                  files=archive.names())
+        data = archive.raw(file)
+        target, temporary = self._export_target(dest, file, overwrite)
+        self._write(target, data)
+        return {"asset": asset.path, "file": file, "path": target, "size": len(data), "temporary": temporary}
+
+    def archive_extract(self, path, dest_dir=None, overwrite=False):
+        """Writes every file of an archive, as stored, into a folder (a new temporary one by default)."""
+        asset, archive = self._open_archive(path)
+        files = archive.files
+        folder, temporary = self._export_folder(dest_dir)
+        existing = [os.path.join(folder, name) for name in files if os.path.exists(os.path.join(folder, name))]
+        if existing and not overwrite:
+            raise ControllerError("FILE_EXISTS", f"{existing[0]} already exists.", path=existing[0], files=existing)
+        for name, data in files.items():
+            self._write(os.path.join(folder, name), data)
+        return {"asset": asset.path, "folder": folder, "temporary": temporary, "count": len(files),
+                "files": [{"file": name, "size": len(data)} for name, data in files.items()]}
+
+    def texture_export(self, path, texture=None, dest=None, overwrite=False):
+        """Writes a texture of an archive (by file, name or index; the first by default) as a PNG, decoded to RGBA."""
+        png, summary = self.texture_get(path, 0 if texture is None else texture)
+        label = summary.get("name") or os.path.splitext(summary.get("file") or "texture")[0]
+        name = export_module.file_name(f"{self._get(path).stem}_{label}", "texture") + ".png"
+        target, temporary = self._export_target(dest, name, overwrite)
+        if not target.lower().endswith(".png"):
+            raise ControllerError("INVALID_ARGUMENT", f"{target} is not a .png file.", path=target)
+        self._write(target, png)
+        return dict(summary, path=target, size=len(png), temporary=temporary)
+
+    def _json_export(self, path, dest, overwrite, suffix, build):
+        import json
+        import edit
+        asset, archive = self._open_archive(path)
+        try:
+            document = build(asset, archive)
+        except edit.EditError as error:
+            raise ControllerError("EDIT_FAILED", str(error), path=asset.path)
+        name = export_module.file_name(f"{asset.stem}_{suffix}", suffix) + ".json"
+        target, temporary = self._export_target(dest, name, overwrite)
+        document = dict({"asset": asset.path}, **jsonable(document))
+        data = json.dumps(document, indent=1, ensure_ascii=False).encode("utf-8")
+        self._write(target, data)
+        return document, {"asset": asset.path, "path": target, "size": len(data), "temporary": temporary}
+
+    def camera_export(self, path, dest=None, overwrite=False):
+        """Writes the cameras of an archive, decoded (keys of location, aim, focal_length, roll), as JSON."""
+        def build(asset, archive):
+            cameras = archive.cameras()
+            if not cameras:
+                raise ControllerError("NOT_EXPORTABLE", f"{asset.name} has no camera.", path=asset.path)
+            return {"camera_order": archive.camera_order(), "cameras": [camera.to_json() for camera in cameras]}
+        document, result = self._json_export(path, dest, overwrite, "camera", build)
+        return dict(result, cameras=len(document["cameras"]))
+
+    def animation_export(self, path, dest=None, overwrite=False):
+        """Writes the animations of an archive, decoded (tracks, nodes, keys), and their splits as JSON."""
+        def build(asset, archive):
+            animations = archive.animations()
+            if not animations:
+                raise ControllerError("NOT_EXPORTABLE", f"{asset.name} has no animation.", path=asset.path)
+            return {"animations": [animation.to_json(archive.name_of) for animation in animations],
+                    "splits": [split.to_json() for split in archive.splits()]}
+        document, result = self._json_export(path, dest, overwrite, "animation", build)
+        return dict(result, animations=len(document["animations"]), splits=len(document["splits"]))
+
+    def modified_assets(self):
+        """The archives changed through the editing library (archive_edit, texture_set...) since the project was
+        opened and still different from their original."""
+        return [asset for asset, record in self._edits.items()
+                if asset.data != record["original"] and self.project.find(asset.path) is asset]
+
+    def asset_export_many(self, paths=None, kind=None, all=False, dest_dir=None, only_modified=False, format=None,
+                          overwrite=False):
+        """Exports several assets into one folder (a new temporary one by default), keeping their names: natively
+        (format None) or converted (format dae / fbx / obj / png). The assets: paths, every asset of a kind (the
+        archives of the packages included), or all (the top level assets natively, every convertible asset
+        converted); only_modified keeps those edited since the project was opened (a package: when one of its
+        archives was). An asset that cannot be exported is skipped with its reason."""
+        if sum(bool(each) for each in (paths, kind, all)) != 1:
+            raise ControllerError("INVALID_ARGUMENT", "Give one of paths, kind or all.")
+        if paths:
+            chosen = [self._get(path) for path in paths]
+        else:
+            walked = list(self.project.walk()) if format is not None or kind is not None else list(self.project.items)
+            chosen = [asset for asset in walked if kind is None or asset.kind == kind]
+        if only_modified:
+            modified = self.modified_assets()
+            chosen = [asset for asset in chosen
+                      if asset in modified or any(child in modified for child in asset.children)]
+        folder, temporary = self._export_folder(dest_dir)
+        exported, skipped = [], []
+        for asset in chosen:
+            try:
+                if format is None:
+                    exported.append(dict(self.export_asset_native(asset.path, folder, overwrite), asset=asset.path))
+                else:
+                    if not export_module.asset_formats(asset):
+                        raise ControllerError("NOT_EXPORTABLE", f"{asset.name} has nothing to convert.")
+                    exported.append(self.export_asset(asset.path, folder, format=format, overwrite=overwrite))
+            except ControllerError as error:
+                if error.code == "FILE_EXISTS":
+                    raise
+                skipped.append({"asset": asset.path, "code": error.code, "reason": error.message})
+        return {"folder": folder, "temporary": temporary, "format": format or "native", "count": len(exported),
+                "exported": exported, "skipped": skipped}
+
+    def project_export_package(self, dest_dir=None, overwrite=False):
+        """Writes the game files of the modified archives (an edited archive of a package: the package packed
+        again), ready to copy over the same files of a game dump, plus manifest.json: for each file its SHA-256
+        before (as imported into the project) and after, and the files changed inside each archive."""
+        import hashlib
+        import json
+
+        def sha(data):
+            return hashlib.sha256(data).hexdigest()
+
+        def changed_files(before, after):
+            old, new = eleven.xpck().open_file(before), eleven.xpck().open_file(after)
+            return sorted(name for name in set(old) | set(new) if old.get(name) != new.get(name))
+
+        modified = self.modified_assets()
+        if not modified:
+            raise ControllerError("NOTHING_MODIFIED", "No archive was edited since the project was opened "
+                                                      "(archive_edit, texture_set...).")
+        tops = []
+        for asset in modified:
+            top = asset.parent or asset
+            if top not in tops:
+                tops.append(top)
+        folder, temporary = self._export_folder(dest_dir, "studio_render_package_")
+        manifest_path = os.path.join(folder, "manifest.json")
+        targets = [os.path.join(folder, top.name) for top in tops] + [manifest_path]
+        existing = [target for target in targets if os.path.exists(target)]
+        if existing and not overwrite:
+            raise ControllerError("FILE_EXISTS", f"{existing[0]} already exists.", path=existing[0], files=existing)
+        entries = []
+        for top in tops:
+            after = bytes(top.packed())
+            if top.is_package:
+                before = bytes(top.data) if isinstance(top.data, (bytes, bytearray)) and top.data else None
+                archives = []
+                for child in top.children:
+                    if child in modified:
+                        original = self._edits[child]["original"]
+                        archives.append({"file": child.name, "sha256_before": sha(original),
+                                         "sha256_after": sha(child.data),
+                                         "changed_files": changed_files(original, child.data)})
+            else:
+                before = self._edits[top]["original"]
+                archives = [{"file": top.name, "sha256_before": sha(before), "sha256_after": sha(after),
+                             "changed_files": changed_files(before, after)}]
+            self._write(os.path.join(folder, top.name), after)
+            entries.append({"file": top.name, "size": len(after), "sha256_before": sha(before) if before else None,
+                            "sha256_after": sha(after), "archives": archives})
+        manifest = {"engine": self.project.engine_id,
+                    "project": os.path.basename(self.project.path) if self.project.path else None,
+                    "note": "Copy each file over the file of the same name in the game dump; sha256_before is the "
+                            "file as it was imported into the project.",
+                    "files": entries}
+        self._write(manifest_path, json.dumps(manifest, indent=1).encode("utf-8"))
+        return {"folder": folder, "temporary": temporary, "manifest": manifest_path, "files": entries}
+
     # Renders without a window
 
     def offscreen(self):
@@ -1958,15 +2402,46 @@ class StudioController:
         sheet.save(stream, "PNG")
         return stream.getvalue(), frames
 
-    def export_mp4(self, path, wait=True, overwrite=True, width=EXPORT_SIZE[0], height=EXPORT_SIZE[1],
-                   camera="current", layers=True, progress=None):
-        """Writes every frame to an H.264 .mp4 at 30 fps, drawn as render_frame draws them, in a job.
+    def frame_range(self, start=None, end=None):
+        """(start, end) of an export, inclusive, in [0, last_frame]: the whole scene by default. INVALID_ARGUMENT
+        when a bound is outside the scene or start > end."""
+        last = self.player.last_frame
+        start = 0 if start is None else int(number(start, "start"))
+        end = last if end is None else int(number(end, "end"))
+        if not 0 <= start <= last or not 0 <= end <= last:
+            raise ControllerError("INVALID_ARGUMENT", f"The frames go from 0 to {last}: start {start}, end {end}.",
+                                  last_frame=last, start=start, end=end)
+        if start > end:
+            raise ControllerError("INVALID_ARGUMENT", f"start ({start}) is after end ({end}).", start=start, end=end)
+        return start, end
+
+    def frame_warnings(self, frames):
+        """Warnings for the frames outside [0, last_frame]: a render draws the nearest frame instead."""
+        last = self.player.last_frame
+        warnings = []
+        for frame in frames:
+            if frame is None:
+                continue
+            value = int(number(frame, "frame"))
+            if not 0 <= value <= last:
+                drawn = max(0, min(last, value))
+                warnings.append(f"Frame {value} is outside the scene (frames 0 to {last}): frame {drawn} is drawn.")
+        return warnings
+
+    def export_mp4(self, path=None, wait=True, overwrite=True, width=EXPORT_SIZE[0], height=EXPORT_SIZE[1],
+                   camera="current", layers=True, progress=None, start=None, end=None):
+        """Writes the frames start to end (inclusive, the whole scene by default) to an H.264 .mp4 at 30 fps, drawn
+        as render_frame draws them, in a job. path None: a new .mp4 in a temporary folder (its path is in the result).
 
         wait=True renders now and returns the result; wait=False returns the job: the frames are encoded in a worker
         thread and drawn on the owner thread through call_on_owner (headless, without one, the worker thread draws
         them in an OpenGL context of its own). progress(job), for the window, is called on the owner thread after each
         frame when wait is True (job.cancel() stops the export). A cancelled or failed export leaves no file."""
         from video import Mp4Writer
+        first, last = self.frame_range(start, end)
+        temporary = path is None
+        if temporary:
+            path = os.path.join(tempfile.mkdtemp(prefix="studio_render_video_"), "studio_render.mp4")
         if not path.lower().endswith(".mp4"):
             path += ".mp4"
         path = os.path.abspath(path)
@@ -1977,7 +2452,7 @@ class StudioController:
         width, height = self._render_size(width, height)
         self._render_view(0, width, height, camera)
         self.player.pause()
-        last = self.player.last_frame
+        count = last - first + 1
         outlines, lighting = self.outlines, self.lighting
 
         def draw(frame, offscreen=None):
@@ -2002,7 +2477,7 @@ class StudioController:
             return box[0]
 
         def work(job):
-            job.set_progress(0, last + 1, "Rendering the video")
+            job.set_progress(0, count, "Rendering the video")
             writer = None
             own = None
             try:
@@ -2010,14 +2485,14 @@ class StudioController:
                     import offscreen as offscreen_module
                     own = offscreen_module.Offscreen()
                 writer = Mp4Writer(path, width, height, 30)
-                for frame in range(last + 1):
+                for frame in range(first, last + 1):
                     job.check_cancel()
                     if own is not None:
                         pixels = draw(frame, own)
                     else:
                         pixels = draw(frame) if wait else draw_on_owner(frame)
                     writer.append(pixels)
-                    job.set_progress(frame + 1)
+                    job.set_progress(frame - first + 1)
                     if progress is not None and wait:
                         progress(job)
                 job.check_cancel()
@@ -2041,7 +2516,8 @@ class StudioController:
                     own.ctx.release()
                 if wait:
                     self._release_offscreen()
-            return {"path": path, "frames": last + 1, "width": width, "height": height, "size": os.path.getsize(path)}
+            return {"path": path, "frames": count, "start": first, "end": last, "width": width, "height": height,
+                    "size": os.path.getsize(path), "temporary": temporary}
 
         def finish(result):
             self.toast.emit(f"{bold(os.path.basename(path))} exported")

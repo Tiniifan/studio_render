@@ -159,6 +159,21 @@ class MaterialBinding:
         return wrap_s, wrap_t, filters, (width | (height << 16)) if self.uses_mip(unit) else 0
 
 
+def mesh_options(binding, light_count, fragment_lighting=True):
+    """The ShaderOptions a mesh is drawn with (fragment_lighting: the lighting switch of the player)."""
+    resolved = binding.state
+    lit = fragment_lighting and binding.fragment_lighting
+    return eleven.shaders().ShaderOptions(
+        texture_units=binding.texture_units,
+        fragment_lighting=lit,
+        light_count=light_count if lit else 0,
+        alpha_test=resolved.alpha_test,
+        alpha_func=resolved.alpha_func,
+        gamma_correct=True,
+        display_output=True,
+    )
+
+
 def _library_program(model, render_program_hash):
     """Render program the archive holds itself (render library of RES.bin)."""
     library = model.library
@@ -477,17 +492,7 @@ class Renderer:
         return rows
 
     def _mesh_options(self, binding, light_count):
-        resolved = binding.state
-        lit = self.fragment_lighting and binding.fragment_lighting
-        return eleven.shaders().ShaderOptions(
-            texture_units=binding.texture_units,
-            fragment_lighting=lit,
-            light_count=light_count if lit else 0,
-            alpha_test=resolved.alpha_test,
-            alpha_func=resolved.alpha_func,
-            gamma_correct=True,
-            display_output=True,
-        )
+        return mesh_options(binding, light_count, self.fragment_lighting)
 
     @staticmethod
     def _outline_options(binding):

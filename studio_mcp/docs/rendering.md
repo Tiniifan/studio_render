@@ -17,6 +17,26 @@ The 3DS draws with the PICA200 GPU: a fixed fragment pipeline (texture combiners
 
 Textures are sRGB: the shader works on the stored values and writes display values, blended in display space like the 3DS. Mipmaps follow StudioRender's atlas layout.
 
+## Debugging a material
+
+Read-only operations show what StudioRender draws with. Start from the mesh that looks wrong:
+
+1. `mesh_summary(asset_path)` lists the meshes (name, material, render program hash).
+2. `render_material_inspect(asset_path, mesh)` returns every decision of `MaterialBinding` for that mesh:
+   * `drawing_engine`: the engine it is drawn with (for `IE4+IE5`, the one that knows all the archive's render programs);
+   * `render_program`: its hash and `source`: `"archive"` when the archive's render library has it, `"engine"` otherwise, with the `render_default` used and `render_default_matched` (false: the engine has no render default of that hash and the mesh is drawn with the engine's default one, a common cause of a wrong look with another engine);
+   * `program` and `combiner_glsl`: the combiner stages turned into GLSL (texture units read, sources, palette channels, lighting);
+   * `textures`: per texture unit the texture, its mode, size, sampler, whether the combiner samples it and whether mipmaps are used;
+   * `palette`: the mask colors of a Miximax head (null for other meshes);
+   * `state`: the resolved render state (blend, depth, alpha test, cull, color mask), `material_detail.atr`: the fields the material's `.atr` sets (null: the engine default applies);
+   * `lighting`: on or off, the light, the scene ambient, the lighting material (the archive's `.mtr` or the engine's default material) and its tables;
+   * `vertex_kind` (`"archive"`: the vertex stage translated from the archive's shader binary, `"studio_render"`: StudioRender's), `vertex_source`, `fragment_source` and `compile` (`ok`, the vertex stage used, the compiler errors).
+3. Follow what it names: `render_default_get(hash=...)`, `render_combiner_get(name=...)` (or `asset_path` + `file` for a `.cmb` of the archive), `render_atr_get` (an engine preset, or the `.atr` of a material: `asset_path` + `file` = the `.atr` or the material name), `render_lut_get`, `render_vertex_program_get` (an engine program, or `asset_path` + `shdc` for a vertex shader binary of the archive, with its translated GLSL and `glsl_error` when an instruction cannot be translated), `render_gls_get` (the shipped GLSL of the engine), `render_engine_resources` (the names of everything an engine has), `render_lighting_get`.
+4. Compare with another engine: `render_material_inspect` follows the project's engine; `engine_set` then inspect again, or call `render_default_get(engine_id=..., hash=...)` directly.
+5. To change the look, edit the files of the archive (its `.atr`, `.mtr`, `.cmb`, `.lut`, `.shdc`) with `archive_edit` (`docs_read("formats/atr")`...), then inspect and `render_frame` again. The engine data stay read only.
+
+Typical findings: a texture unit the combiner reads but the material does not bind (drawn white), blending disabled or an alpha test on a transparent material, a render program hash the engine does not know, a vertex stage of the archive that does not compile (the mesh is then drawn with StudioRender's vertex stage).
+
 ## Engines
 
 An **engine** is the render data of one game, installed from a zip bundled in `studio_eleven/rendering/games/` into a folder of that name: `engine.json`, `render_defaults/`, `combiners/`, `atr/`, `luts/`, `gls/`, `vertex_programs.json`. The same archive can look different with another engine because its render program hashes resolve to other render defaults. `engine_list` gives their state and versions; `engine_updates` / `engine_update` follow a newer bundled zip. The data of installed engines are read only for studio_render (shared by every project, replaced at each update).
@@ -25,4 +45,4 @@ The **composite engine** `IE4+IE5` (Inazuma Eleven GO Extended) draws each archi
 
 ## Renders without a window
 
-`render_frame`, `render_contact_sheet`, `asset_thumbnail` and `render_export_mp4` draw in an OpenGL context of their own (`offscreen.py`), with the same pipeline as the window, from a copy of the camera: they never move the user's view. `antialias` (MSAA) is on for them; `main.py --screenshot` draws without it.
+`render_frame`, `render_contact_sheet`, `asset_thumbnail` and `render_export_mp4` (a frame range with `start` / `end`) draw in an OpenGL context of their own (`offscreen.py`), with the same pipeline as the window, from a copy of the camera: they never move the user's view. `antialias` (MSAA) is on for them; `main.py --screenshot` draws without it.

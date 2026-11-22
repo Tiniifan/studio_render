@@ -39,3 +39,20 @@ def animation_set(ctl: StudioController, target_path: str, animation_path: str |
         animation_path: path of the animation asset; null removes its animation.
     """
     return ctl.set_animation(target_path, animation_path)
+
+
+@operation("animation.export")
+def animation_export(ctl: StudioController, asset_path: str, dest: str | None = None, overwrite: bool = False) -> dict:
+    """Writes the animations of an archive decoded as JSON: per animation (.mtn2 bones, .imm2 UVs, .mtm2 materials)
+    its name, format, version, frame count and tracks, each with its nodes (hash and name of the bone, UV or
+    material driven, interpolation, keys [[frame, value]]), plus the splits of the archive. Returns {asset, path,
+    size, temporary, animations, splits}. Errors: NOT_EXPORTABLE (no animation), FILE_EXISTS, INVALID_ARGUMENT,
+    NOT_AN_ARCHIVE.
+
+    Args:
+        asset_path: path of the archive asset.
+        dest: absolute path of the .json, or of an existing folder (<archive>_animation.json); omitted, a new
+            temporary folder.
+        overwrite: replace an existing file.
+    """
+    return ctl.animation_export(asset_path, dest, overwrite)

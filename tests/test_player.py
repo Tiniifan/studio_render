@@ -388,3 +388,40 @@ def test_export_mp4(controller, tmp_path):
     done = controller.job_wait(job["id"], timeout=60)
     assert done["status"] == "done" and done["result"]["frames"] == 6
     assert os.path.getsize(done["result"]["path"]) > 0
+
+
+def mp4_sample_count(path):
+    """The number of video frames of an .mp4 written by video.Mp4Writer: the sample count of its stsz box."""
+    import struct
+    with open(path, "rb") as stream:
+        data = stream.read()
+    position = data.find(b"stsz")
+    assert position > 0, "no stsz box"
+    # stsz: version and flags, sample size, sample count
+    return struct.unpack(">I", data[position + 12:position + 16])[0]
+
+
+def test_export_mp4_range_and_temporary_file(timed, tmp_path):
+    full = timed.export_mp4(str(tmp_path / "full.mp4"), width=64, height=40)
+    assert full["frames"] == 91 and (full["start"], full["end"]) == (0, 90) and not full["temporary"]
+    assert mp4_sample_count(full["path"]) == 91
+    part = timed.export_mp4(width=64, height=40, start=10, end=19)
+    assert part["temporary"] and part["path"].endswith(".mp4") and os.path.isfile(part["path"])
+    assert part["frames"] == 10 and (part["start"], part["end"]) == (10, 19)
+    assert mp4_sample_count(part["path"]) == 10
+    assert timed.export_mp4(width=64, height=40, start=90)["frames"] == 1
+    assert timed.export_mp4(width=64, height=40, end=4)["frames"] == 5
+    _code("INVALID_ARGUMENT", timed.export_mp4, width=64, height=40, start=20, end=10)
+    _code("INVALID_ARGUMENT", timed.export_mp4, width=64, height=40, end=91)
+    _code("INVALID_ARGUMENT", timed.export_mp4, width=64, height=40, start=-1)
+    # The job (wait=False) follows the range too
+    job = timed.export_mp4(wait=False, width=64, height=40, start=5, end=7)
+    done = timed.job_wait(job["id"], timeout=60)
+    assert done["status"] == "done" and done["result"]["frames"] == 3 and mp4_sample_count(done["result"]["path"]) == 3
+
+
+def test_frame_warnings(timed):
+    assert timed.frame_warnings([0, 90, None]) == []
+    warnings = timed.frame_warnings([-3, 120])
+    assert len(warnings) == 2 and "frame 0 is drawn" in warnings[0] and "frame 90 is drawn" in warnings[1]
+    assert timed.frame_range() == (0, 90) and timed.frame_range(5, 5) == (5, 5)

@@ -356,6 +356,14 @@ def test_camera_player_and_renders(scene, tmp_path):
     assert job["status"] == "done" and job["result"]["frames"] == controller.player.last_frame + 1
     assert os.path.getsize(video) == job["result"]["size"]
     refused(controller, "render.export_mp4", "FILE_EXISTS", path=video, overwrite=False)
+    ranged = call(controller, "render.export_mp4", start=10, end=14, width=64, height=40)
+    assert ranged["result"]["frames"] == 5 and ranged["result"]["temporary"] and os.path.isfile(ranged["result"]["path"])
+    refused(controller, "render.export_mp4", "INVALID_ARGUMENT", start=14, end=10)
+    refused(controller, "render.export_mp4", "INVALID_ARGUMENT", end=last + 1)
+    far = call(controller, "render.frame", frame=last + 50, width=40, height=24)
+    assert far.info["frame"] == last and far.info["warnings"]
+    assert "warnings" not in image.info
+    assert call(controller, "render.contact_sheet", frames=[0, last + 1], width=40, height=24).info["warnings"]
 
 
 def test_archive_editing(scene, tmp_path):
@@ -393,6 +401,51 @@ def test_archive_editing(scene, tmp_path):
     assert painted["committed"] and painted["changed"][0]["file"].endswith(".xi")
     refused(controller, "texture.set", "INVALID_ARGUMENT", asset_path=model_path)
     refused(controller, "asset.undo", "NOTHING_TO_UNDO", path=animation_path)
+
+
+def test_render_introspection(scene):
+    controller, (model_path, animation_path, camera_path) = scene
+    resources = call(controller, "render.engine_resources")
+    assert resources["engine"] == controller.project.engine_id and resources["combiners"]
+    refused(controller, "render.engine_resources", "ENGINE_UNKNOWN", engine_id="NOPE")
+    inspected = call(controller, "render.material_inspect", asset_path=model_path, mesh="0")
+    assert inspected["compile"]["ok"] and inspected["fragment_source"] and inspected["vertex_source"]
+    refused(controller, "render.material_inspect", "MESH_NOT_FOUND", asset_path=model_path, mesh="99")
+    program_hash = inspected["render_program"]["hash"]
+    render_default = call(controller, "render.default_get", hash=program_hash)
+    assert render_default["hash"] == program_hash
+    refused(controller, "render.default_get", "INVALID_ARGUMENT")
+    combiner = call(controller, "render.combiner_get", name=render_default["combiner"])
+    assert combiner["glsl"] and combiner["stages"]
+    assert call(controller, "render.atr_get", name=resources["atr"][0])["resolved"]
+    assert call(controller, "render.atr_get", asset_path=model_path, file="000.atr")["materials"]
+    assert len(call(controller, "render.lut_get", name=resources["luts"][0])["values"]) == 256
+    refused(controller, "render.lut_get", "FILE_NOT_FOUND", asset_path=model_path, file="000.lut")
+    assert call(controller, "render.gls_get", name=resources["gls"][0])["source"]
+    vertex = call(controller, "render.vertex_program_get", name=resources["vertex_programs"][0]["name"])
+    assert vertex["entry"] is not None
+    assert call(controller, "render.lighting_get")["lights"]
+
+
+def test_file_exports(scene, tmp_path):
+    controller, (model_path, animation_path, camera_path) = scene
+    one = call(controller, "archive.export_file", asset_path=model_path, file="000.prm")
+    assert one["temporary"] and os.path.getsize(one["path"]) == one["size"]
+    extracted = call(controller, "archive.extract", asset_path=model_path, dest_dir=str(tmp_path / "files"))
+    assert extracted["count"] == len(os.listdir(extracted["folder"]))
+    refused(controller, "archive.extract", "FILE_EXISTS", asset_path=model_path, dest_dir=str(tmp_path / "files"))
+    texture = call(controller, "texture.export", asset_path=model_path)
+    assert Image.open(texture["path"]).size == (texture["width"], texture["height"])
+    assert call(controller, "camera.export", asset_path=camera_path)["cameras"] >= 1
+    assert call(controller, "animation.export", asset_path=animation_path)["animations"] >= 1
+    many = call(controller, "asset.export_many", paths=[model_path, camera_path])
+    assert many["count"] == 2 and many["temporary"]
+    refused(controller, "project.export_package", "NOTHING_MODIFIED")
+    call(controller, "archive.edit", asset_path=model_path,
+         script="mesh = archive.mesh(0)\nmesh.positions[:, 1] += 1.0\narchive.save_mesh(mesh)")
+    package = call(controller, "project.export_package", dest_dir=str(tmp_path / "package"))
+    assert [entry["file"] for entry in package["files"]] == [model_path]
+    assert os.path.isfile(package["manifest"])
 
 
 # Resources and prompts

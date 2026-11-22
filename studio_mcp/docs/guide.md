@@ -37,13 +37,15 @@ studio_render draws the 3D files of Level-5 3DS games (Inazuma Eleven GO, Yo-kai
 4. `camera_set_mode("game")`: the cameras of the archives. `player_seek`, `player_play(until_frame=...)` to look at a moment (the user sees it in the window).
 5. `text_add("Ocean Birth", add_to_timeline=true)`, then `layer_place(asset_path, "bottom", margin=12)` and `layer_align_to_cut(asset_path, cut_index=1)`.
 6. Check with `render_contact_sheet` / `render_frame`. Fix, check again.
-7. `project_save(path)`, `render_export_mp4(path)`.
+7. `project_save(path)`, `render_export_mp4(path)`. `render_export_mp4(start=40, end=99)` writes only frames 40 to 99 (both included); without `path` the video goes to a new temporary file whose path is in the job result.
 
 **Open a template**: `project_open("…/HissatsuScene.srp")` opens untitled; `asset_import` a technique's `.pck` and its script: they fill its slots. `script_set_success`, `template_set_swapped`, `role_set`.
 
 **Retime layers on the cuts** (the `retime_layers` prompt): `timeline_get` → `layer_align_to_cut` per layer → `layer_order` → check.
 
-**Export an asset to another program** (Blender, Maya, an image viewer): `asset_formats(path)` lists what it converts to (`dae`/`fbx`/`obj` for a model or a custom object, `dae`/`fbx` for a skeleton, `png` for a picture, a text or an image archive); `asset_export(path, dest, format)` writes it, the textures as `.png` next to the file, and returns every file written (`dest` omitted: a new temporary folder). Files are Y up, 1 unit = 1 m; no animation or camera is exported. `asset_export_native(path, dest)` writes the Level-5 file itself (with its edits).
+**Export an asset to another program** (Blender, Maya, an image viewer): `asset_formats(path)` lists what it converts to (`dae`/`fbx`/`obj` for a model or a custom object, `dae`/`fbx` for a skeleton, `png` for a picture, a text or an image archive); `asset_export(path, dest, format)` writes it, the textures as `.png` next to the file, and returns every file written (`dest` omitted: a new temporary folder). Files are Y up, 1 unit = 1 m; no animation or camera is exported. `asset_export_native(path, dest)` writes the Level-5 file itself (with its edits). `asset_export_many(paths | kind | all, dest_dir, only_modified, format)` exports several assets into one folder (natively, or converted with `format`); assets that cannot be exported are listed in `skipped`.
+
+**Export files and data**: `archive_export_file(asset_path, file)` writes one file of an archive as stored (`.prm`, `.xi`, `.mtn2`...), `archive_extract(asset_path)` all of them; `texture_export(asset_path, texture)` writes a texture as `.png`; `camera_export(asset_path)` and `animation_export(asset_path)` write the cameras and animations of an archive decoded as JSON (keys per track), readable with any JSON tool. **For the game**: after edits, `project_export_package(dest_dir)` writes every changed game file (an edited archive of a `.pck`: the whole `.pck`) ready to copy over the same files of a game dump, with `manifest.json` (SHA-256 before and after, the files changed inside each archive). Every export writes outside the project: without `dest` / `dest_dir` it goes to a new temporary folder (in the result), and an existing file is never replaced unless `overwrite=true` (`FILE_EXISTS`).
 
 **Edit the files of an archive** (meshes, textures, materials, animations, cameras...; the `edit_mesh_geometry` and `debug_material` prompts): read `docs_read("editing")`, and `docs_read("formats")` for what each file of an archive holds and how the files reference each other, then the page of the format you change before writing the script (`formats/xmpr` meshes, `formats/imgc` textures, `formats/atr` / `formats/mtr` materials, `formats/animation`, `formats/xcma` cameras, `formats/compression`...; `docs_list` lists them). Look with `archive_summary` / `mesh_summary` / `texture_get`, then `archive_edit(asset_path, script)` runs a Python script on the archive (`commit=false` for a dry run, `render=true` for an image after). The change is validated, drawn at once, saved with the project; `asset_undo` takes it back.
 
@@ -51,6 +53,8 @@ studio_render draws the 3D files of Level-5 3DS games (Inazuma Eleven GO, Yo-kai
 
 * `render_frame(frame, width, height, camera)` returns a **PNG of a frame drawn off screen**: it never moves the user's view. Look at it after each change that should show. `camera="game"` draws the game camera even when the window is on the free camera.
 * `render_contact_sheet(step=15)` draws many frames in one image: the fastest way to check a whole animation or the timing of layers.
+* A frame outside `[0, last_frame]` (`player_get`) is drawn as the nearest frame: `render_frame` and `render_contact_sheet` then add `warnings` to their info (for example frame 60 of a scene of one frame draws frame 0). Read it: the image is not the moment you asked for.
+* A material that draws wrong: `render_material_inspect(asset_path, mesh)` shows what the renderer decided for that mesh; see `docs_read("rendering")`.
 * `asset_thumbnail(path)`: the card of one asset alone.
 * Read the state back: `project_info`, `asset_get`, `timeline_get`, `player_get`, `camera_get`, or the resources `studio-render://project`, `://assets`, `://assets/{path}`, `://timeline`, `://player`, `://camera`, `://engines`.
 * Operations that change something return the state after the change (the layer, the asset summary, `player_get`...): no need to read it again.
@@ -76,6 +80,8 @@ Every refusal is `{code, message, details}`: the `code` is stable, the `message`
 | `LOCKED_ASSET`, `NOT_TAKEN`, `REPLACE_REFUSED` | The template refuses it. |
 | `INVALID_NAME`, `ASSET_EXISTS`, `NOT_EXPORTABLE`, `NO_THUMBNAIL`, `UNSUPPORTED_FILE`, `READ_FAILED`, `SCRIPTS_DISABLED` | Assets. |
 | `FORMAT_NOT_SUPPORTED` | `asset_export`: the asset has no such format (`details.supported`, or `asset_formats`). |
+| `NOTHING_MODIFIED` | `project_export_package`: no archive was edited since the project was opened. |
+| `RESOURCE_NOT_FOUND`, `MESH_NOT_FOUND`, `NOT_A_MODEL` | Render introspection: no such engine resource (`details.available`) or mesh (`details.meshes`). |
 | `NOT_A_PICTURE`, `NOT_IN_TIMELINE`, `CUT_NOT_FOUND`, `SPLIT_NOT_FOUND` | Layers: `layer_add` first; cuts and splits from `timeline_get`. |
 | `FONT_UNKNOWN`, `TEXT_NOT_DRAWABLE`, `NOT_A_TEXT` | Texts: `text_fonts`, `text_check`. |
 | `NOT_GROUPABLE`, `NOT_A_CUSTOM`, `NOT_ANIMATABLE`, `NOT_AN_ANIMATION`, `BIND_FAILED`, `NOT_BOUND`, `NO_TEMPLATE` | Custom objects and bindings. |

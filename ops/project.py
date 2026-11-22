@@ -72,3 +72,19 @@ def project_close(ctl: StudioController, discard_changes: bool = False) -> dict:
 def project_resource(ctl: StudioController) -> dict:
     """The project open (the same as project_info)."""
     return ctl.project_info()
+
+
+@operation("project.export_package")
+def project_export_package(ctl: StudioController, dest_dir: str | None = None, overwrite: bool = False) -> dict:
+    """Writes the game files changed by the edits made since the project was opened (archive_edit, texture_set...),
+    ready to copy over the files of the same name in a game dump: an edited archive as it is, an edited archive of a
+    package as the whole package packed again. Plus manifest.json: per file its size, SHA-256 before (the file as
+    imported into the project) and after, and per edited archive its hashes and the files changed inside it.
+    Returns {folder, temporary, manifest, files}. Errors: NOTHING_MODIFIED, FILE_EXISTS, INVALID_ARGUMENT.
+
+    Args:
+        dest_dir: absolute path of the folder (made when missing; its parent must exist); omitted, a new temporary
+            folder.
+        overwrite: replace files already there.
+    """
+    return ctl.project_export_package(dest_dir, overwrite)

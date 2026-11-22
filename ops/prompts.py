@@ -118,6 +118,9 @@ def debug_material(asset: str, mesh: str = "") -> str:
         "an empty change such as print(archive.material(0).resolved())) tell an unknown render program or a skinned / "
         "rigid mismatch. docs_read(\"formats/atr\") (render state), \"formats/mtr\" (lighting), \"formats/imgc\" "
         "(textures and pixel formats), \"formats/cmb\" (combiners) explain the fields.",
+        f"   render_material_inspect({{\"asset_path\": {asset!r}, \"mesh\": ...}}) shows what the renderer decided for "
+        "a mesh: render program (archive or engine render default, matched or not), combiner, texture units, "
+        "resolved state, lighting and the final shaders (docs_read(\"rendering\"), section Debugging a material).",
         "4. Try a fix with archive_edit (render state through archive.material(...).atr + save_material, a texture "
         "with save_texture, mesh fields with save_mesh), commit true and render true; asset_undo when it does not help.",
         "",

@@ -97,3 +97,19 @@ def camera_resource(ctl: StudioController) -> dict:
     data = ctl.camera.camera_get()
     data["cameras"] = ctl.camera.list_game_cameras()
     return data
+
+
+@operation("camera.export")
+def camera_export(ctl: StudioController, asset_path: str, dest: str | None = None, overwrite: bool = False) -> dict:
+    """Writes the cameras of an archive (a camera archive .xv, or any archive with cameras) decoded as JSON: the
+    order the cuts play (CMR.bin) and per camera its keys {track: {frame: value}} with tracks location [x, y, z],
+    aim [x, y, z], focal_length and roll, its speed, version and frame count. Returns {asset, path, size, temporary,
+    cameras}. Errors: NOT_EXPORTABLE (no camera), FILE_EXISTS, INVALID_ARGUMENT, NOT_AN_ARCHIVE.
+
+    Args:
+        asset_path: path of the archive asset.
+        dest: absolute path of the .json, or of an existing folder (<archive>_camera.json); omitted, a new temporary
+            folder.
+        overwrite: replace an existing file.
+    """
+    return ctl.camera_export(asset_path, dest, overwrite)

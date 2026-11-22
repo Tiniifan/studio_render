@@ -204,3 +204,54 @@ def mesh_summary(ctl: StudioController, asset_path: str, mesh: str | None = None
         mesh: one mesh: its file ("000.prm"), its name, or its index ("0"); every mesh when not given.
     """
     return ctl.mesh_summary(asset_path, mesh)
+
+
+# Exports of files (they write outside the project: an existing file is kept unless overwrite)
+
+@operation("archive.export_file")
+def archive_export_file(ctl: StudioController, asset_path: str, file: str, dest: str | None = None,
+                        overwrite: bool = False) -> dict:
+    """Writes one file of an archive asset as it is stored in the archive (.prm, .xi, .mtr, .mtn2...), with the
+    edits made to the archive. Returns {asset, file, path, size, temporary}. Errors: FILE_NOT_FOUND (details.files),
+    FILE_EXISTS, INVALID_ARGUMENT (the folder does not exist), NOT_AN_ARCHIVE.
+
+    Args:
+        asset_path: path of the archive asset.
+        file: name of the file in the archive (see archive_list_files).
+        dest: absolute path of the file to write, or of an existing folder (the file keeps its name); omitted, a new
+            temporary folder (the path is in the result).
+        overwrite: replace an existing file.
+    """
+    return ctl.archive_export_file(asset_path, file, dest, overwrite)
+
+
+@operation("archive.extract")
+def archive_extract(ctl: StudioController, asset_path: str, dest_dir: str | None = None,
+                    overwrite: bool = False) -> dict:
+    """Writes every file of an archive asset, as stored, into a folder. Returns {asset, folder, temporary, count,
+    files [{file, size}]}. Errors: FILE_EXISTS (one of the files is there, details.files), INVALID_ARGUMENT,
+    NOT_AN_ARCHIVE.
+
+    Args:
+        asset_path: path of the archive asset.
+        dest_dir: absolute path of the folder (made when missing; its parent must exist); omitted, a new temporary
+            folder.
+        overwrite: replace files already there.
+    """
+    return ctl.archive_extract(asset_path, dest_dir, overwrite)
+
+
+@operation("texture.export")
+def texture_export(ctl: StudioController, asset_path: str, texture: str | None = None, dest: str | None = None,
+                   overwrite: bool = False) -> dict:
+    """Writes a texture of an archive asset as a PNG (decoded to RGBA, top row first), named <archive>_<texture>.png
+    by default. Returns the texture summary with path, size and temporary. Errors: EDIT_FAILED (no such texture),
+    FILE_EXISTS, INVALID_ARGUMENT (dest is not a .png), NOT_AN_ARCHIVE.
+
+    Args:
+        asset_path: path of the archive asset.
+        texture: the texture by file ("000.xi"), name or index; the first one when omitted.
+        dest: absolute path of the .png, or of an existing folder; omitted, a new temporary folder.
+        overwrite: replace an existing file.
+    """
+    return ctl.texture_export(asset_path, texture, dest, overwrite)

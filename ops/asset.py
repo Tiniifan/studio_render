@@ -198,6 +198,31 @@ def asset_export_native(ctl: StudioController, path: str, dest: str, overwrite: 
     return ctl.export_asset_native(path, dest, overwrite=overwrite)
 
 
+@operation("asset.export_many", mutates=False)
+def asset_export_many(ctl: StudioController, paths: list[str] | None = None, kind: str | None = None,
+                      all: bool = False, dest_dir: str | None = None, only_modified: bool = False,
+                      format: Literal["dae", "fbx", "obj", "png"] | None = None, overwrite: bool = False) -> dict:
+    """Exports several assets into one folder, keeping their names: natively (the Level-5 files, as
+    asset_export_native) or converted (format, as asset_export). Choose the assets with one of paths, kind (every
+    asset of that kind, the archives of the packages included) or all (natively: the top level assets; converted:
+    every asset that converts). only_modified keeps the archives edited since the project was opened (archive_edit,
+    texture_set...) and the packages holding one. An asset that cannot be exported is skipped with its reason.
+    Returns {folder, temporary, format, count, exported (each export's result), skipped [{asset, code, reason}]}.
+    Errors: INVALID_ARGUMENT (not exactly one of paths, kind, all), FILE_EXISTS (stops the export), ASSET_NOT_FOUND.
+
+    Args:
+        paths: the assets (see asset_list).
+        kind: model, skeleton, animation, camera, image, squirrel, package, custom, text...
+        all: every asset.
+        dest_dir: absolute path of the folder (made when missing; its parent must exist); omitted, a new temporary
+            folder.
+        only_modified: only the assets edited since the project was opened.
+        format: dae, fbx, obj or png to convert; omitted, the native files.
+        overwrite: replace files already there.
+    """
+    return ctl.asset_export_many(paths, kind, all, dest_dir, only_modified, format, overwrite)
+
+
 @operation("asset.thumbnail")
 def asset_thumbnail(ctl: StudioController, path: str, refresh: bool = False) -> Image:
     """The card of an asset as a 250x150 PNG: the render of a model or a custom object (at its busiest frame), the

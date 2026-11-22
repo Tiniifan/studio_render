@@ -1,6 +1,6 @@
 """Evaluation of the animations studio_eleven reads (AnimationManager), the pose of the nodes and the cameras.
 
-Rules (studio_eleven/.docs/formats/animations.md and mbn.md, also what IEGORender reproduces):
+Rules (how the game plays the animations of its archives, also what IEGORender reproduces):
 - keys are linear, the group 3 of a track (UVMove, BoneBool) holds its key;
 - after the last key the next key is the first one again, at first key + frame count;
 - a V1 node has a frame -> key table, the game reads it at the truncated frame instead of searching the keys;
@@ -260,7 +260,7 @@ _uv_rows = {}
 def uv_rows(move=(0.0, 0.0), scale=(1.0, 1.0), rotate=0.0):
     """Rows of unf_vtx_txt for a texture projection, in the V of studio_eleven (v = 1 - v of the file).
 
-    The game (sub_478F8C): A = [[sx cos r, sx sin r], [-sy sin r, sy cos r]], uv' = ([u - mx, v - my - 1] . inv(A)) + [0, 1]
+    As the game applies it: A = [[sx cos r, sx sin r], [-sy sin r, sy cos r]], uv' = ([u - mx, v - my - 1] . inv(A)) + [0, 1]
     in the V of the file.
     """
     key = (move[0], move[1], scale[0], scale[1], rotate)
