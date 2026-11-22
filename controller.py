@@ -455,12 +455,15 @@ class StudioController:
         return [self.asset_summary(asset) for asset in assets if kind is None or asset.kind == kind]
 
     def asset_get(self, path):
-        """The summary of an asset with its size, the files of its archive and what its model holds."""
+        """The summary of an asset with its size, the files of its archive and what its model holds; previewable:
+        asset_preview draws it alone."""
+        import preview as preview_module
         asset = self.find(path)
         data = self.asset_summary(asset)
         content = asset.data if isinstance(asset.data, (bytes, bytearray)) else None
         data["size"] = len(content) if content is not None else None
         data["users"] = [custom.path for custom in self.project.users_of(asset)]
+        data["previewable"] = preview_module.renderable(asset)
         if asset.kind == assets_module.SQUIRREL:
             data["reference"] = self.project.reference is asset
         if asset.text is not None:
@@ -2456,8 +2459,15 @@ class StudioController:
         given). width, height: the size of one frame; labels: the frame number in the top left corner of each one.
 
         Returns (PNG bytes, the frames drawn)."""
-        from PIL import Image, ImageDraw
-        last = self.player.last_frame
+        frames = self._sheet_frames(frames, step, self.player.last_frame)
+        width, height = self._sheet_size(len(frames), columns, width, height)
+        png = self._sheet(frames, columns, width, height, labels,
+                          lambda frame: self.render_pixels(frame, width, height, camera, layers))
+        return png, frames
+
+    @staticmethod
+    def _sheet_frames(frames, step, last):
+        """The frames of a contact sheet, kept in [0, last] (see render_contact_sheet)."""
         if frames is not None and step is not None:
             raise ControllerError("INVALID_ARGUMENT", "Give either frames or step.")
         if frames is not None:
@@ -2475,27 +2485,38 @@ class StudioController:
         if len(frames) > CONTACT_SHEET_MAX:
             raise ControllerError("INVALID_ARGUMENT", f"At most {CONTACT_SHEET_MAX} frames ({len(frames)} asked): "
                                                       "give a larger step.", count=len(frames))
+        return frames
+
+    def _sheet_size(self, count, columns, width, height):
+        """(width, height) of one frame of a sheet of count frames, checked: the sheet stays within 8192 pixels."""
         columns = int(number(columns, "columns"))
         if columns < 1:
             raise ControllerError("INVALID_ARGUMENT", "There is at least 1 column.")
         width, height = self._render_size(width, height)
-        columns = min(columns, len(frames))
-        rows = (len(frames) + columns - 1) // columns
+        columns = min(columns, count)
+        rows = (count + columns - 1) // columns
         if columns * width > 8192 or rows * height > 8192:
             raise ControllerError("INVALID_ARGUMENT", "The sheet would be larger than 8192 pixels: draw smaller frames.")
+        return width, height
+
+    @staticmethod
+    def _sheet(frames, columns, width, height, labels, draw_frame):
+        """PNG bytes of the frames drawn by draw_frame(frame) -> pixels, in a grid (see render_contact_sheet)."""
+        from PIL import Image, ImageDraw
+        columns = min(int(columns), len(frames))
+        rows = (len(frames) + columns - 1) // columns
         sheet = Image.new("RGB", (columns * width, rows * height), (0, 0, 0))
         draw = ImageDraw.Draw(sheet)
         for index, frame in enumerate(frames):
-            pixels = self.render_pixels(frame, width, height, camera, layers)
             x, y = (index % columns) * width, (index // columns) * height
-            sheet.paste(Image.fromarray(pixels), (x, y))
+            sheet.paste(Image.fromarray(draw_frame(frame)), (x, y))
             if labels:
                 box = draw.textbbox((x + 4, y + 2), str(frame))
                 draw.rectangle((box[0] - 2, box[1] - 1, box[2] + 2, box[3] + 1), fill=(0, 0, 0))
                 draw.text((x + 4, y + 2), str(frame), fill=(255, 255, 255))
         stream = io.BytesIO()
         sheet.save(stream, "PNG")
-        return stream.getvalue(), frames
+        return stream.getvalue()
 
     def frame_range(self, start=None, end=None):
         """(start, end) of an export, inclusive, in [0, last_frame]: the whole scene by default. INVALID_ARGUMENT
@@ -2510,9 +2531,10 @@ class StudioController:
             raise ControllerError("INVALID_ARGUMENT", f"start ({start}) is after end ({end}).", start=start, end=end)
         return start, end
 
-    def frame_warnings(self, frames):
-        """Warnings for the frames outside [0, last_frame]: a render draws the nearest frame instead."""
-        last = self.player.last_frame
+    def frame_warnings(self, frames, last=None, where="the scene"):
+        """Warnings for the frames outside [0, last] (last_frame by default): a render draws the nearest frame
+        instead."""
+        last = self.player.last_frame if last is None else last
         warnings = []
         for frame in frames:
             if frame is None:
@@ -2520,7 +2542,7 @@ class StudioController:
             value = int(number(frame, "frame"))
             if not 0 <= value <= last:
                 drawn = max(0, min(last, value))
-                warnings.append(f"Frame {value} is outside the scene (frames 0 to {last}): frame {drawn} is drawn.")
+                warnings.append(f"Frame {value} is outside {where} (frames 0 to {last}): frame {drawn} is drawn.")
         return warnings
 
     def export_mp4(self, path=None, wait=True, overwrite=True, width=EXPORT_SIZE[0], height=EXPORT_SIZE[1],
@@ -2532,8 +2554,20 @@ class StudioController:
         thread and drawn on the owner thread through call_on_owner (headless, without one, the worker thread draws
         them in an OpenGL context of its own). progress(job), for the window, is called on the owner thread after each
         frame when wait is True (job.cancel() stops the export). A cancelled or failed export leaves no file."""
-        from video import Mp4Writer
         first, last = self.frame_range(start, end)
+        path, temporary = self._video_path(path, overwrite)
+        width, height = self._render_size(width, height)
+        self._render_view(0, width, height, camera)
+        outlines, lighting = self.outlines, self.lighting
+
+        def draw(frame, offscreen):
+            return self._render(offscreen, frame, width, height, camera, layers, outlines, lighting)
+
+        return self._video(path, temporary, first, last, width, height, draw, wait, progress)
+
+    @staticmethod
+    def _video_path(path, overwrite):
+        """(absolute path of the .mp4 to write, temporary): a new .mp4 in a temporary folder when path is None."""
         temporary = path is None
         if temporary:
             path = os.path.join(tempfile.mkdtemp(prefix="studio_render_video_"), "studio_render.mp4")
@@ -2544,14 +2578,16 @@ class StudioController:
             raise ControllerError("FILE_EXISTS", f"{path} already exists.", path=path)
         if not os.path.isdir(os.path.dirname(path)):
             raise ControllerError("INVALID_ARGUMENT", f"The folder of {path} does not exist.", path=path)
-        width, height = self._render_size(width, height)
-        self._render_view(0, width, height, camera)
+        return path, temporary
+
+    def _video(self, path, temporary, first, last, width, height, draw, wait, progress=None, release=False,
+               extra=None):
+        """The job writing to path the frames first to last drawn by draw(frame, offscreen) -> pixels (see
+        export_mp4); extra: more items of its result. release: a job that does not wait releases the scene of the offscreen context at its end (a
+        scene of its own, as an asset preview); a job that waits always does."""
+        from video import Mp4Writer
         self.player.pause()
         count = last - first + 1
-        outlines, lighting = self.outlines, self.lighting
-
-        def draw(frame, offscreen=None):
-            return self._render(offscreen or self.offscreen(), frame, width, height, camera, layers, outlines, lighting)
 
         def draw_on_owner(frame):
             # The frame is drawn on the owner thread (OpenGL), its encoding stays in the worker thread
@@ -2559,7 +2595,7 @@ class StudioController:
 
             def owner_part():
                 try:
-                    box.append(draw(frame))
+                    box.append(draw(frame, self.offscreen()))
                 except Exception as error:
                     box.append(error)
                 finally:
@@ -2585,7 +2621,7 @@ class StudioController:
                     if own is not None:
                         pixels = draw(frame, own)
                     else:
-                        pixels = draw(frame) if wait else draw_on_owner(frame)
+                        pixels = draw(frame, self.offscreen()) if wait else draw_on_owner(frame)
                     writer.append(pixels)
                     job.set_progress(frame - first + 1)
                     if progress is not None and wait:
@@ -2611,8 +2647,12 @@ class StudioController:
                     own.ctx.release()
                 if wait:
                     self._release_offscreen()
-            return {"path": path, "frames": count, "start": first, "end": last, "width": width, "height": height,
-                    "size": os.path.getsize(path), "temporary": temporary}
+                elif release and own is None:
+                    self.call_on_owner(self._release_offscreen)
+            result = {"path": path, "frames": count, "start": first, "end": last, "width": width, "height": height,
+                      "size": os.path.getsize(path), "temporary": temporary}
+            result.update(extra or {})
+            return result
 
         def finish(result):
             self.toast.emit(f"{bold(os.path.basename(path))} exported")
@@ -2626,6 +2666,209 @@ class StudioController:
         if job.status == FAILED:
             raise ControllerError("EXPORT_FAILED", f"The video could not be written: {job.error}", job=job.id, path=path)
         return job.result
+
+    # One asset alone (the asset window)
+
+    def asset_preview(self, path, animation=None, split=None):
+        """The scene of one asset (or custom object) alone, as the asset window shows it (preview.AssetPreview).
+
+        animation: path of an asset whose archives hold animations, played in place of the one bound to the asset;
+        split: name of a split of the animations played, played alone (its frames from 0). Errors: ASSET_NOT_FOUND,
+        NOTHING_TO_RENDER (images, scripts, texts, animations without meshes...), NOT_AN_ANIMATION, SPLIT_NOT_FOUND."""
+        import preview as preview_module
+        asset = self._get(path)
+        if not preview_module.renderable(asset):
+            raise ControllerError("NOTHING_TO_RENDER", f"{asset.name} has nothing to render on its own: only models "
+                                                       "and custom objects with meshes do.", path=asset.path,
+                                  kind=asset.kind)
+        source = None
+        if animation is not None:
+            source = self._get(animation)
+            if source is not asset and not preview_module.animated_entries(self.project, source):
+                raise ControllerError("NOT_AN_ANIMATION", f"{source.name} holds no animation.", path=source.path,
+                                      animations=self._preview_animations())
+        preview = preview_module.AssetPreview(self.project, asset, source)
+        if split is not None and not preview.set_split(str(split)):
+            raise ControllerError("SPLIT_NOT_FOUND", f"The animations of {asset.name} have no split {split}.",
+                                  split=split, available=[s["name"] for s in preview.splits])
+        return preview
+
+    def _preview_animations(self):
+        """Paths of the assets an asset preview can play as its animation: the animation archives of the project."""
+        import preview as preview_module
+        return [asset.path for asset in self.project.walk() if asset.kind == assets_module.ANIMATION
+                and preview_module.animated_entries(self.project, asset)]
+
+    def asset_preview_info(self, path, animation=None):
+        """What asset_preview_render can play for an asset: the animation played by default (bound to it), whether
+        its parts have animations of their own, its last frame, its splits {name, start, end, last_frame} and the
+        animation archives of the project that can be played instead."""
+        preview = self.asset_preview(path, animation)
+        data = preview.to_json()
+        data["animations"] = [p for p in self._preview_animations() if p != preview.asset.path]
+        data["busiest_frame"] = preview.busiest_frame()
+        return data
+
+    @staticmethod
+    def _background(value):
+        """(r, g, b) in 0..1 of a "#rrggbb" color, None for the default background."""
+        if value is None:
+            return None
+        text = str(value).strip().lstrip("#")
+        if not re.fullmatch(r"[0-9a-fA-F]{6}", text):
+            raise ControllerError("INVALID_ARGUMENT", f"The background is a color #rrggbb, not {value!r}.")
+        return tuple(int(text[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+    def _preview_camera(self, preview, yaw=None, pitch=None, distance=None, target=None, fov=None, follow=None,
+                        framing="clip"):
+        """frame, width, height -> the View of an asset preview at that frame.
+
+        Framed as the asset window frames it (from the front, 8 degrees above): framing "clip" on the frame where the
+        most meshes are drawn, "frame" on each frame drawn. The explicit values (degrees, scene units) apply after.
+        follow: the target is the center of the object at each frame (by default when an animation of another archive
+        moves it and no target is given, as the Follow box of the window)."""
+        from player import _vector, copy_view
+        if framing not in ("clip", "frame"):
+            raise ControllerError("INVALID_ARGUMENT", f"framing is clip or frame, not {framing!r}.")
+        values = {name: number(value, name) for name, value in
+                  (("yaw", yaw), ("pitch", pitch), ("distance", distance), ("fov", fov)) if value is not None}
+        if not -90.0 <= values.get("pitch", 0.0) <= 90.0:
+            raise ControllerError("INVALID_ARGUMENT", "The pitch goes from -90 to 90 degrees.")
+        if values.get("distance", 1.0) <= 0:
+            raise ControllerError("INVALID_ARGUMENT", "The distance must be positive.")
+        if not 0.0 < values.get("fov", 40.0) < 180.0:
+            raise ControllerError("INVALID_ARGUMENT", "The fov goes from 0 to 180 degrees, exclusive.")
+        target = _vector(target, "target") if target is not None else None
+        if follow is None:
+            follow = preview.animated and target is None
+        framed = preview.framed_view(preview.busiest_frame()) if framing == "clip" else None
+
+        def view_at(frame, width, height):
+            view = copy_view(framed) if framed is not None else preview.framed_view(frame)
+            if "fov" in values:
+                view.fov = math.radians(values["fov"])
+            if "yaw" in values:
+                view.yaw = math.radians(values["yaw"])
+            if "pitch" in values:
+                view.pitch = math.radians(values["pitch"])
+            if "distance" in values:
+                view.distance = values["distance"]
+            view.near = max(view.distance / 1000.0, 0.01)
+            view.far = max(view.distance * 100.0, 100.0)
+            if target is not None:
+                view.target = target.copy()
+            if follow:
+                view.target = preview.center(frame)
+            view.width, view.height = width, height
+            view.update_orbit()
+            return view
+
+        view_at.follow = bool(follow)
+        return view_at
+
+    def _preview_pixels(self, offscreen, preview, view_at, frame, width, height, background, outlines, lighting):
+        view = view_at(frame, width, height)
+        try:
+            return offscreen.render(preview.scene, view, frame, width, height, background=background,
+                                    outlines=self.outlines if outlines is None else bool(outlines),
+                                    lighting=self.lighting if lighting is None else bool(lighting))
+        except Exception as error:
+            traceback.print_exc()
+            raise ControllerError("RENDER_FAILED", f"Frame {frame} of {preview.asset.name} could not be drawn: {error}",
+                                  frame=frame, path=preview.asset.path)
+
+    def _preview_info(self, preview, view_at, width, height):
+        return {"asset": preview.asset.path, "animation": preview.animation.path if preview.animation else None,
+                "split": preview.split["name"] if preview.split else None, "last_frame": preview.last_frame,
+                "width": width, "height": height, "follow": view_at.follow}
+
+    def asset_preview_render(self, path, frame=None, animation=None, split=None, width=800, height=480, yaw=None,
+                             pitch=None, distance=None, target=None, fov=None, follow=None, framing="clip",
+                             background=None, outlines=None, lighting=None):
+        """A frame of one asset alone (see asset_preview), drawn without a window, as the asset window draws it; the
+        project, the player and its camera do not change. frame None: the frame where the most meshes are drawn (the
+        one the window opens on); a frame outside [0, last_frame] draws the nearest one, with a warning. The camera:
+        see _preview_camera; background "#rrggbb"; outlines and lighting as the player draws them when None.
+
+        Returns (PNG bytes, info {asset, animation, split, frame, last_frame, width, height, follow, camera
+        (yaw, pitch, distance, target, eye, fov...), warnings?})."""
+        from PIL import Image
+        preview = self.asset_preview(path, animation, split)
+        width, height = self._render_size(width, height)
+        background = self._background(background)
+        view_at = self._preview_camera(preview, yaw, pitch, distance, target, fov, follow, framing)
+        warnings = self.frame_warnings([frame], preview.last_frame, "the animation")
+        frame = preview.busiest_frame() if frame is None else preview.clamp(number(frame, "frame"))
+        try:
+            pixels = self._preview_pixels(self.offscreen(), preview, view_at, frame, width, height, background,
+                                          outlines, lighting)
+        finally:
+            self._release_offscreen()
+        stream = io.BytesIO()
+        Image.fromarray(pixels).save(stream, "PNG")
+        info = self._preview_info(preview, view_at, width, height)
+        info["frame"] = frame
+        info["camera"] = self.camera._pose_json(view_at(frame, width, height))
+        if warnings:
+            info["warnings"] = warnings
+        return stream.getvalue(), info
+
+    def asset_preview_contact_sheet(self, path, frames=None, step=None, columns=4, width=400, height=240,
+                                    animation=None, split=None, yaw=None, pitch=None, distance=None, target=None,
+                                    fov=None, follow=None, framing="clip", background=None, outlines=None,
+                                    lighting=None, labels=True):
+        """Several frames of one asset alone in a grid, as render_contact_sheet lays them out and asset_preview_render
+        draws them: the frames given (kept in [0, last_frame], with warnings), every step frames, or 8 frames spread
+        over the animation. Returns (PNG bytes, info {..., frames, columns, rows, warnings?})."""
+        preview = self.asset_preview(path, animation, split)
+        background = self._background(background)
+        view_at = self._preview_camera(preview, yaw, pitch, distance, target, fov, follow, framing)
+        warnings = self.frame_warnings(frames or [], preview.last_frame, "the animation")
+        frames = self._sheet_frames(frames, step, preview.last_frame)
+        width, height = self._sheet_size(len(frames), columns, width, height)
+        offscreen = self.offscreen()
+        try:
+            png = self._sheet(frames, columns, width, height, labels, lambda frame: self._preview_pixels(
+                offscreen, preview, view_at, frame, width, height, background, outlines, lighting))
+        finally:
+            self._release_offscreen()
+        info = self._preview_info(preview, view_at, width, height)
+        shown = min(int(columns), len(frames))
+        info.update(frames=frames, columns=shown, rows=-(-len(frames) // shown))
+        if warnings:
+            info["warnings"] = warnings
+        return png, info
+
+    def asset_preview_video(self, path, dest=None, start=None, end=None, animation=None, split=None,
+                            width=EXPORT_SIZE[0], height=EXPORT_SIZE[1], yaw=None, pitch=None, distance=None,
+                            target=None, fov=None, follow=None, framing="clip", background=None, outlines=None,
+                            lighting=None, overwrite=True, wait=True):
+        """Writes the frames start to end (inclusive; the whole animation by default) of one asset alone to an H.264
+        .mp4 at 30 fps, drawn as asset_preview_render draws them, in a job (see export_mp4: dest None writes a new
+        temporary file). start and end outside [0, last_frame] are kept in it, with warnings in the result;
+        INVALID_ARGUMENT when start is after end."""
+        preview = self.asset_preview(path, animation, split)
+        last_frame = preview.last_frame
+        warnings = self.frame_warnings([start, end], last_frame, "the animation")
+        first = 0 if start is None else preview.clamp(number(start, "start"))
+        last = last_frame if end is None else preview.clamp(number(end, "end"))
+        if first > last:
+            raise ControllerError("INVALID_ARGUMENT", f"start ({first}) is after end ({last}).", start=first, end=last)
+        background = self._background(background)
+        view_at = self._preview_camera(preview, yaw, pitch, distance, target, fov, follow, framing)
+        dest, temporary = self._video_path(dest, overwrite)
+        width, height = self._render_size(width, height)
+        outlines = self.outlines if outlines is None else bool(outlines)
+        lighting = self.lighting if lighting is None else bool(lighting)
+
+        def draw(frame, offscreen):
+            return self._preview_pixels(offscreen, preview, view_at, frame, width, height, background, outlines,
+                                        lighting)
+
+        extra = self._preview_info(preview, view_at, width, height)
+        if warnings:
+            extra["warnings"] = warnings
+        return self._video(dest, temporary, first, last, width, height, draw, wait, release=True, extra=extra)
 
     # Jobs
 

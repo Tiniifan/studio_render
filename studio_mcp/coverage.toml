@@ -138,6 +138,11 @@ render_contact_sheet = "render.contact_sheet"
 frame_range = { exclude = "internal", why = "validates the start / end of render.export_mp4" }
 frame_warnings = { exclude = "internal", why = "the info.warnings of render.frame and render.contact_sheet" }
 export_mp4 = "render.export_mp4"
+asset_preview = { ops = ["asset.preview", "asset.preview_info"], note = "the scene of one asset alone, built for each asset.preview* call and by the AssetPlayer dialog" }
+asset_preview_info = "asset.preview_info"
+asset_preview_render = "asset.preview"
+asset_preview_contact_sheet = "asset.preview_sheet"
+asset_preview_video = "asset.preview_video"
 
 # Jobs
 job_status = "job.status"
@@ -217,7 +222,7 @@ list_game_cameras = "camera.list_game"
 
 [context_menus]
 # An asset card or package head
-"Asset > Open" = { exclude = "window-only", why = "the asset alone in its own window (AssetPlayer, ScriptEditor, ImageViewer: see [dialogs])" }
+"Asset > Open" = { ops = ["asset.preview", "script.get", "texture.get"], note = "the asset alone in its own window: a model or custom object (AssetPlayer: asset.preview), a script, an image (see [dialogs])" }
 "Asset > Edit text..." = "text.update"
 "Asset > Rename" = ["asset.rename", "custom.rename"]
 "Asset > Replace..." = "asset.replace"
@@ -335,9 +340,9 @@ list_game_cameras = "camera.list_game"
 "MainWindow.dragMoveEvent" = { exclude = "window-only", why = "accepts files (see MainWindow.dropEvent)" }
 "MainWindow.dropEvent" = ["project.open", "asset.import"]
 "RenderView.mousePressEvent" = { exclude = "window-only", why = "camera of the asset preview window" }
-"RenderView.mouseMoveEvent" = { exclude = "window-only", why = "camera of the asset preview window" }
+"RenderView.mouseMoveEvent" = { ops = ["asset.preview"], note = "the camera of the asset window: drag is yaw / pitch, right button moves the target" }
 "RenderView.mouseReleaseEvent" = { exclude = "window-only", why = "camera of the asset preview window" }
-"RenderView.wheelEvent" = { exclude = "window-only", why = "camera of the asset preview window" }
+"RenderView.wheelEvent" = { ops = ["asset.preview"], note = "the camera of the asset window: distance" }
 "ColorWheel.mousePressEvent" = { exclude = "window-only", why = "picks the color of the text dialog (text.add / text.update color)" }
 "ColorWheel.mouseMoveEvent" = { exclude = "window-only", why = "picks the color of the text dialog (text.add / text.update color)" }
 "ValueSlider.mousePressEvent" = { exclude = "window-only", why = "picks the color of the text dialog (text.add / text.update color)" }
@@ -347,7 +352,7 @@ list_game_cameras = "camera.list_game"
 
 [dialogs]
 FirstEngineDialog = { ops = ["engine.set_default"], note = "first start: the default engine, installed" }
-AssetPlayer = { ops = ["render.frame", "render.contact_sheet"], note = "an asset alone in its window; an agent renders the project's frames" }
+AssetPlayer = { ops = ["asset.preview", "asset.preview_info", "asset.preview_sheet", "asset.preview_video"], note = "the same scene (StudioController.asset_preview): its Animation and Split boxes are animation / split, Follow is follow, Outlines / Fragment lighting are outlines / lighting, Frame all is the default camera; the drag / wheel camera is yaw, pitch, distance, target" }
 ScriptEditor = ["script.get", "script.set_source"]
 ImageViewer = ["texture.get", "asset.thumbnail"]
 TextDialog = ["text.add", "text.update", "text.fonts", "text.check"]

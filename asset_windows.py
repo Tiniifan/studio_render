@@ -1,22 +1,14 @@
 """Windows opened by a double click on an asset: a player of that asset alone, an editor of a Squirrel script, a
 viewer of an image (a text opens its own window, text_dialog)."""
-import math
 import re
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import assets as assets_module
-import offscreen
 import squirrel
-from scene import Entry, Scene
+from preview import renderable
 
 FPS = 30
-
-
-def renderable(asset):
-    if asset.kind == assets_module.CUSTOM:
-        return bool(asset.members)
-    return asset.model is not None and any(part.meshes for part in asset.model.walk())
 
 
 class RenderView(QtWidgets.QWidget):
@@ -92,7 +84,8 @@ class Screen(QtWidgets.QWidget):
 
 
 class AssetPlayer(QtWidgets.QDialog):
-    """Renders one asset (or custom object) alone with its animations, around a free camera."""
+    """Renders one asset (or custom object) alone with its animations, around a free camera. Its scene is the one of
+    StudioController.asset_preview, which the asset.preview operations render for an agent."""
 
     def __init__(self, window, asset):
         super().__init__(window)
@@ -100,25 +93,13 @@ class AssetPlayer(QtWidgets.QDialog):
         self.setWindowTitle(f"{asset.name} - studio_render")
         self.resize(960, 680)
         self.asset = asset
+        self.controller = window.controller
         self.offscreen = window.offscreen()
         self.frame = 0
         self.playing = False
-        self.scene = Scene()
-        self.scene.engine_id = window.project.engine_id
-        project = window.project
-        animation = project.animation_of(asset) if project.animatable(asset) else None
-        sources = [e for e in project.scene.owned(animation) if e.own_animations] if animation is not None else []
-        members = asset.members if asset.kind == assets_module.CUSTOM else [asset]
-        for member in members:
-            for part in member.model.walk():
-                if part.meshes or part.bones or part.animations:
-                    entry = Entry(part, self.scene.engine_id)
-                    entry.bound = list(sources)
-                    self.scene.entries.append(entry)
-        if asset.kind == assets_module.CUSTOM:
-            for entry in self.scene.entries:
-                entry.skin_group = self.scene.entries
-        self.last_frame = max((a.frame_count for entry in self.scene.entries for a in entry.animations), default=0)
+        self._filling = False
+        self.preview = self.controller.asset_preview(asset.path)
+        self.default_animation = self.preview.animation
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -128,14 +109,29 @@ class AssetPlayer(QtWidgets.QDialog):
         row = QtWidgets.QHBoxLayout(head)
         row.setContentsMargins(12, 6, 12, 6)
         row.setSpacing(10)
-        title = QtWidgets.QLabel(asset.name + (f"  ▶ {animation.name}" if animation is not None else ""))
-        title.setFont(viewer.mono_font(12))
-        row.addWidget(title)
+        self.title = QtWidgets.QLabel()
+        self.title.setFont(viewer.mono_font(12))
+        row.addWidget(self.title)
         row.addStretch(1)
+        self.animations = QtWidgets.QComboBox()
+        self.animations.setToolTip("Animation played (the one of the object by default)")
+        self.animations.setFocusPolicy(QtCore.Qt.NoFocus)
+        default = self.default_animation
+        self.animations.addItem(f"{default.name} (bound)" if default is not None else "Own animations", None)
+        for path in self.controller.asset_preview_info(asset.path)["animations"]:
+            if default is None or path != default.path:
+                self.animations.addItem(self.controller.find(path).name, path)
+        self.animations.setVisible(self.animations.count() > 1)
+        self.animations.currentIndexChanged.connect(lambda index: self._load(self.animations.itemData(index), None))
+        row.addWidget(self.animations)
+        self.splits = QtWidgets.QComboBox()
+        self.splits.setToolTip("Split of the animation played alone")
+        self.splits.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.splits.currentIndexChanged.connect(self._split_chosen)
+        row.addWidget(self.splits)
         self.follow = QtWidgets.QCheckBox("Follow")
         self.follow.setToolTip("Keep the camera on the object while it moves")
         self.follow.setChecked(True)
-        self.follow.setVisible(bool(sources))
         self.follow.setFocusPolicy(QtCore.Qt.NoFocus)
         self.follow.toggled.connect(lambda on: self.seek(self.frame))
         row.addWidget(self.follow)
@@ -167,8 +163,6 @@ class AssetPlayer(QtWidgets.QDialog):
         self.play.clicked.connect(self.toggle_play)
         controls.addWidget(self.play)
         self.slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-        self.slider.setRange(0, self.last_frame)
-        self.slider.setEnabled(self.last_frame > 0)
         self.slider.valueChanged.connect(self.seek)
         controls.addWidget(self.slider, 1)
         self.label = QtWidgets.QLabel()
@@ -178,26 +172,63 @@ class AssetPlayer(QtWidgets.QDialog):
         layout.addWidget(bar)
         self._icons = (viewer.icon("play", "#002033", 15), viewer.icon("pause", "#002033", 15))
         self.play.setIcon(self._icons[0])
-        self.play.setEnabled(self.last_frame > 0)
 
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(int(1000 / FPS))
         self.timer.timeout.connect(self._tick)
         QtGui.QShortcut(QtGui.QKeySequence("Space"), self, self.toggle_play)
         QtGui.QShortcut(QtGui.QKeySequence("F"), self, self.frame_all)
+        self._show_preview()
 
-        drawn = [e for e in self.scene.entries if e.has_meshes]
-        self.animated = bool(sources)
-        self.frame = offscreen._busiest_frame(self.scene, drawn)[0]
+    @property
+    def scene(self):
+        return self.preview.scene
+
+    @property
+    def last_frame(self):
+        return self.preview.last_frame
+
+    def _load(self, animation, split):
+        """Plays another animation (an asset path, None for the default one) or split (None for all of it), from its
+        busiest frame and framed there, as asset.preview draws it by default."""
+        if animation is None and self.default_animation is not None:
+            animation = self.default_animation.path
+        self.offscreen.release_scene()
+        self.preview = self.controller.asset_preview(self.asset.path, animation, split)
+        self._show_preview()
+
+    def _split_chosen(self, index):
+        if index >= 0 and not self._filling:
+            animation = self.preview.animation.path if self.preview.animation is not None else None
+            self._load(animation, self.splits.itemData(index))
+
+    def _show_preview(self):
+        """Puts the controls and the view on the preview: its splits, its last frame, its busiest frame framed."""
+        preview = self.preview
+        self.title.setText(self.asset.name + (f"  ▶ {preview.animation.name}" if preview.animation else ""))
+        self._filling = True
+        self.splits.clear()
+        self.splits.addItem("Whole animation", None)
+        for split in preview.splits:
+            self.splits.addItem(f"{split['name']}  ({split['start']}-{split['end']})", split["name"])
+        if preview.split is not None:
+            self.splits.setCurrentIndex(self.splits.findData(preview.split["name"]))
+        self._filling = False
+        self.splits.setVisible(bool(preview.splits))
+        self.follow.setVisible(preview.animated)
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, self.last_frame)
+        self.slider.blockSignals(False)
+        self.slider.setEnabled(self.last_frame > 0)
+        self.play.setEnabled(self.last_frame > 0)
+        if self.last_frame <= 0 and self.playing:
+            self.toggle_play()
+        self.frame = preview.busiest_frame()
         self.frame_all()
-        self.slider.setValue(self.frame)
-        self._update_label()
+        self.seek(self.frame)
 
     def frame_all(self):
-        low, high = self.scene.bounds(float(self.frame), [e for e in self.scene.entries if e.has_meshes])
-        view = self.view.view
-        view.frame_bounds(low, high)
-        view.yaw, view.pitch, view.roll = 0.0, math.radians(8.0), 0.0
+        self.preview.frame_view(self.view.view, self.frame)
         self.view.update()
 
     def _options(self):
@@ -207,9 +238,8 @@ class AssetPlayer(QtWidgets.QDialog):
 
     def seek(self, frame):
         self.frame = int(frame)
-        if self.animated and self.follow.isChecked():
-            low, high = self.scene.bounds(float(self.frame), [e for e in self.scene.entries if e.has_meshes])
-            self.view.view.target = (low + high) * 0.5
+        if self.preview.animated and self.follow.isChecked():
+            self.view.view.target = self.preview.center(self.frame)
         if self.slider.value() != self.frame:
             self.slider.blockSignals(True)
             self.slider.setValue(self.frame)
@@ -221,7 +251,7 @@ class AssetPlayer(QtWidgets.QDialog):
         self.label.setText(f"frame {self.frame} / {self.last_frame} · 30 fps")
 
     def toggle_play(self):
-        if self.last_frame <= 0:
+        if self.last_frame <= 0 and not self.playing:
             return
         self.playing = not self.playing
         self.play.setIcon(self._icons[1 if self.playing else 0])

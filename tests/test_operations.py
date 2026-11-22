@@ -373,6 +373,30 @@ def test_camera_player_and_renders(scene, tmp_path):
     assert call(controller, "render.contact_sheet", frames=[0, last + 1], width=40, height=24).info["warnings"]
 
 
+def test_asset_preview_operations(scene):
+    """One asset alone: the model (a ball) played with the animation archive in place of its own, a split of it."""
+    controller, (model_path, animation_path, camera_path) = scene
+    info = call(controller, "asset.preview_info", path=model_path)
+    assert info["asset"] == model_path and animation_path in info["animations"]
+    split = call(controller, "asset.preview_info", path=model_path, animation=animation_path)["splits"][1]
+    image = call(controller, "asset.preview", path=model_path, animation=animation_path, split=split["name"], frame=5,
+                 width=80, height=48, yaw=30)
+    assert _image(image).size == (80, 48) and image.info["split"] == split["name"]
+    assert image.info["camera"]["yaw"] == pytest.approx(30) and image.info["last_frame"] == split["last_frame"]
+    far = call(controller, "asset.preview", path=model_path, frame=10_000, width=40, height=24)
+    assert far.info["warnings"]
+    sheet = call(controller, "asset.preview_sheet", path=model_path, frames=[0, 1, 2], columns=3, width=40, height=24)
+    assert _image(sheet).size == (120, 24) and sheet.info["frames"] == [0, 0, 0]
+    job = call(controller, "asset.preview_video", path=model_path, end=3, width=32, height=24)
+    assert job["status"] == "done" and job["result"]["temporary"] and os.path.isfile(job["result"]["path"])
+    os.remove(job["result"]["path"])
+    refused(controller, "asset.preview", "NOTHING_TO_RENDER", path=camera_path)
+    refused(controller, "asset.preview", "SPLIT_NOT_FOUND", path=model_path, split="zz")
+    refused(controller, "asset.preview_sheet", "NOT_AN_ANIMATION", path=model_path, animation=camera_path)
+    refused(controller, "asset.preview_video", "INVALID_ARGUMENT", path=model_path, background="blue")
+    refused(controller, "asset.preview_info", "ASSET_NOT_FOUND", path="none.xc")
+
+
 def test_archive_editing(scene, tmp_path):
     controller, (model_path, animation_path, camera_path) = scene
     listing = call(controller, "archive.list_files", asset_path=model_path)
@@ -478,7 +502,8 @@ def test_resources(controller):
 def test_prompts():
     assert set(ops.REGISTRY.prompts) == {"make_technique_preview", "retime_layers", "edit_mesh_geometry",
                                          "debug_material"}
-    assert "archive_edit" in ops.REGISTRY.prompt("edit_mesh_geometry").render({"asset": "a.xc", "change": "up"})
+    edit = ops.REGISTRY.prompt("edit_mesh_geometry").render({"asset": "a.xc", "change": "up"})
+    assert "archive_edit" in edit and "asset_preview" in edit
     assert "mesh_summary" in ops.REGISTRY.prompt("debug_material").render({"asset": "a.xc"})
     text = ops.REGISTRY.prompt("make_technique_preview").render(
         {"archives": "path/to/a.xc; path/to/b.xv", "engine": "IE5", "text": "Ocean Birth", "output": "path/to/o.mp4"})

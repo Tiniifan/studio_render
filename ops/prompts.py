@@ -83,13 +83,17 @@ def edit_mesh_geometry(asset: str, change: str, mesh: str = "") -> str:
         "for the mesh format (24 bones at most, skinned / rigid render programs, what saving does).",
         f"2. mesh_summary({{\"asset_path\": {asset!r}}}) (or archive_summary): vertices, triangles, bounds, bones, "
         "material. Units are those of the file; y is up.",
-        "3. render_frame (camera_frame_all first if the mesh is not in view) to see it before the change.",
+        f"3. asset_preview({{\"path\": {asset!r}}}) to see the asset alone before the change, framed on it "
+        "(asset_preview_info: its animations, splits and last frame; asset_preview_sheet for several frames of its "
+        "animation). Keep the camera of its info (yaw, pitch, distance, target) to draw the same view after. "
+        "render_frame shows it in the scene.",
         "4. Write the script on `archive.mesh(...)` with numpy: positions (N, 3), normals, uv0/uv1, triangles (M, 3). "
         "Every triangle of an outlined mesh is stored twice (the second copy reversed): delete or move both. Keep "
         "normals consistent (recompute them when the shape changes a lot). Print a few numbers (bounds, counts).",
         f"5. archive_edit({{\"asset_path\": {asset!r}, \"script\": ..., \"commit\": false}}): a dry run. Read stdout and "
         "validation (errors block the commit, warnings are the addon's checks).",
-        "6. archive_edit again with commit true and render true; compare the image with the one before.",
+        "6. archive_edit again with commit true; asset_preview again with the same frame and camera values, and "
+        "compare the image with the one before.",
         "7. If it is wrong, asset_undo and try again. When it is right, project_save.",
         "",
         "Report the change (counts and bounds before / after), the warnings, and the frames you checked.",
@@ -114,7 +118,7 @@ def debug_material(asset: str, mesh: str = "") -> str:
         f"2. archive_summary({{\"asset_path\": {asset!r}}}): the material's render state (blend, depth, alpha test, "
         "cull), whether it is lit, its textures (size, pixel format). archive_read_file with format \"json\" on its "
         ".atr / .mtr for the whole state; texture_get to look at a texture.",
-        "3. render_frame to see the problem; the validation warnings of a dry run (archive_edit with commit false and "
+        "3. render_frame (or asset_preview: the asset alone, closer) to see the problem; the validation warnings of a dry run (archive_edit with commit false and "
         "an empty change such as print(archive.material(0).resolved())) tell an unknown render program or a skinned / "
         "rigid mismatch. docs_read(\"formats/atr\") (render state), \"formats/mtr\" (lighting), \"formats/imgc\" "
         "(textures and pixel formats), \"formats/cmb\" (combiners) explain the fields.",

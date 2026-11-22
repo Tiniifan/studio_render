@@ -36,7 +36,8 @@ def asset_list(ctl: StudioController, kind: AssetKind | None = None, recursive: 
 def asset_get(ctl: StudioController, path: str) -> dict:
     """One asset in detail: its summary (see asset_list) plus its size in bytes, the custom objects using it, the
     files of its archive, and for a model its meshes (with their material), bone count, materials, textures, embedded
-    animations and cameras; the text and font of a text, the size of a picture. Errors: ASSET_NOT_FOUND.
+    animations and cameras; the text and font of a text, the size of a picture; previewable (asset_preview draws
+    it alone). Errors: ASSET_NOT_FOUND.
 
     Args:
         path: path of the asset (see asset_list), or its name.

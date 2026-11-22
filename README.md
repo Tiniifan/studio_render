@@ -40,7 +40,9 @@ Import files with *+ Import* or drag-and-drop them onto the window. A model show
 (skeleton, animation, cameras, light, images, script) show their icon.
 
 * Right-click: *Rename* (`F2`), *Replace…* (another file takes its place), *Remove* (`Del`).
-* Double-click: open the asset alone (a model, with its own animations), the script editor or the image.
+* Double-click: open the asset alone (a model or a custom object, with its own animations), the script editor or the
+  image. The window of a model can also play another animation archive of the project, or one split of its animation;
+  agents render the same view with `asset preview` / `asset_preview`.
 
 ### Images and texts
 
@@ -178,6 +180,7 @@ studio_render_cli help
 studio_render_cli --project path\to\a.srp project info
 studio_render_cli session start --project path\to\a.srp --name demo
 studio_render_cli --session demo render frame --frame 30 --out frame.png
+studio_render_cli --session demo asset preview b000002.xc --frame 30 --out ball.png
 studio_render_cli session stop demo
 studio_render_cli --attach player seek --frame 30
 ```

@@ -11,8 +11,8 @@ The console runs the same operations as the MCP server, one command per operatio
 * Booleans: `--flag` / `--no-flag`. Lists (members, points, frames): several values, `--members head.xc body.xc`, `--location 0 -10 50`. Other types: a JSON value.
 * `--args '{"frames": [0, 30, 60]}'` passes arguments as one JSON object (the options win over it).
 * A parameter not given keeps the operation's default.
-* An operation returning an image (`render frame`, `render contact-sheet`, `asset thumbnail`) writes it to `--out FILE.png` (a temporary file by default) and prints its path.
-* A long operation (`engine install`, `render export-mp4`) shows its progress on stderr in a terminal; `--no-wait` returns the job at once (`job wait job-3` later). `engine set --install-if-missing`, `engine set-default` and `project open --install-engine` are long too: they print their normal result once the engine is installed, or the install job with `--no-wait` or when `--timeout` runs out (the job keeps running). An attached window keeps drawing and answering while the engine unzips.
+* An operation returning an image (`render frame`, `render contact-sheet`, `asset preview`, `asset preview-sheet`, `asset thumbnail`) writes it to `--out FILE.png` (a temporary file by default) and prints its path.
+* A long operation (`engine install`, `render export-mp4`, `asset preview-video`) shows its progress on stderr in a terminal; `--no-wait` returns the job at once (`job wait job-3` later). `engine set --install-if-missing`, `engine set-default` and `project open --install-engine` are long too: they print their normal result once the engine is installed, or the install job with `--no-wait` or when `--timeout` runs out (the job keeps running). An attached window keeps drawing and answering while the engine unzips.
 
 ## Targets
 
@@ -75,6 +75,9 @@ studio_render_cli --session t animation bind --animation-path whs0096_aa1.xc --t
 studio_render_cli --session t text add "Ocean Birth" --add-to-timeline
 studio_render_cli --session t layer place --asset-path "Ocean Birth.text" --anchor bottom --margin 12
 studio_render_cli --session t render contact-sheet --step 20 --out sheet.png
+studio_render_cli --session t asset preview-info b000002.xc
+studio_render_cli --session t asset preview b000002.xc --frame 30 --yaw 45 --out ball.png
+studio_render_cli --session t asset preview-sheet player --animation whs0096_aa1.xc --split 02 --step 10 --out run.png
 studio_render_cli --session t project save /path/to/ocean.srp
 studio_render_cli --session t render export-mp4 /path/to/ocean.mp4
 studio_render_cli session stop t

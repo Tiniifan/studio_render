@@ -242,6 +242,38 @@ def test_project_one_shot(srp, tmp_path):
     assert _json_error(["--project", srp, "player", "seek"], 2)["code"] == "INVALID_ARGUMENT"
 
 
+def test_asset_preview_in_the_console(fixtures, tmp_path):
+    """asset preview / preview-info / preview-sheet / preview-video on a project holding an effect and a picture."""
+    import model
+    engine = require_engine(fixtures.engine)
+    controller = StudioController(engine, Preferences(str(tmp_path / "studio_render.ini")))
+    try:
+        controller.import_files([fixtures.path("effect")])
+    finally:
+        model.shutdown_pool()
+    stream = io.BytesIO()
+    Image.new("RGB", (8, 8), (255, 0, 0)).save(stream, "PNG")
+    controller.import_bytes("card.png", stream.getvalue())
+    path = str(tmp_path / "effect.srp")
+    controller.save_project(path)
+
+    info = _json_out(["--project", path, "asset", "preview-info", "ega0001.xc"])
+    assert info["last_frame"] == 234 and info["splits"] == []
+    out = str(tmp_path / "alone.png")
+    data = _json_out(["--project", path, "asset", "preview", "ega0001.xc", "--frame", "0", "--width", "64",
+                      "--height", "40", "--yaw", "45", "--target", "0", "0", "0", "--no-outlines", "--out", out])
+    assert data["path"] == out and Image.open(out).size == (64, 40) and data["camera"]["yaw"] == 45
+    data = _json_out(["--project", path, "asset", "preview-sheet", "ega0001.xc", "--frames", "0", "300",
+                      "--width", "32", "--height", "20"])
+    assert data["frames"] == [0, 234] and data["warnings"] and os.path.isfile(data["path"])
+    video = str(tmp_path / "alone.mp4")
+    data = _json_out(["--project", path, "asset", "preview-video", "ega0001.xc", "--dest", video, "--end", "2",
+                      "--width", "32", "--height", "20"])
+    assert data["status"] == "done" and data["result"]["path"] == video and os.path.isfile(video)
+    error = _json_error(["--project", path, "asset", "preview", "card.png"], 3)
+    assert error["code"] == "NOTHING_TO_RENDER" and error["details"]["kind"] == "image"
+
+
 def test_run_script(srp, tmp_path):
     script = tmp_path / "commands.txt"
     script.write_text("# a comment\nplayer get\n\nplayer seek --frame 0\njob status job-9\nplayer get\n",

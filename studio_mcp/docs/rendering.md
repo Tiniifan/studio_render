@@ -45,4 +45,4 @@ The **composite engine** `IE4+IE5` (Inazuma Eleven GO Extended) draws each archi
 
 ## Renders without a window
 
-`render_frame`, `render_contact_sheet`, `asset_thumbnail` and `render_export_mp4` (a frame range with `start` / `end`) draw in an OpenGL context of their own (`offscreen.py`), with the same pipeline as the window, from a copy of the camera: they never move the user's view. `antialias` (MSAA) is on for them; `main.py --screenshot` draws without it.
+`render_frame`, `render_contact_sheet`, `asset_thumbnail`, `render_export_mp4` (a frame range with `start` / `end`) and the previews of one asset alone (`asset_preview`, `asset_preview_sheet`, `asset_preview_video`: a scene of their own holding that asset, as the window's *Asset > Open*) draw in an OpenGL context of their own (`offscreen.py`), with the same pipeline as the window, from a copy of the camera: they never move the user's view. `antialias` (MSAA) is on for them; `main.py --screenshot` draws without it.
