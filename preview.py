@@ -80,8 +80,19 @@ class AssetPreview:
         if split is None:
             return False
         self.split = split
-        start, length = split["start"], split["end"] - split["start"]
-        self.scene.frame_map = lambda entry, frame: start + min(max(float(frame), 0.0), float(length))
+        ranges = {"bone": (split["start"], split["end"])}
+        models = [entry.model for entry in self.scene.entries] + [source.model for source in self.sources]
+        for kind in ("uv", "material"):
+            # The UV and material animations play their own .imminf / .mtminf split (one frame later in the game)
+            own = next((s for model in models for splits in model.kind_splits.get(kind, {}).values() for s in splits
+                        if s["name"] == name), None)
+            ranges[kind] = (own["start"], own["end"]) if own is not None else ranges["bone"]
+
+        def frame_map(entry, frame):
+            local = max(float(frame), 0.0)
+            return {kind: float(a) + min(local, float(b) - float(a)) for kind, (a, b) in ranges.items()}
+
+        self.scene.frame_map = frame_map
         return True
 
     @property
