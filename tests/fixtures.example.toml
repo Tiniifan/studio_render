@@ -26,3 +26,9 @@ package_alt = "path/to/whs0001.pck"
 package_v2 = "path/to/kka0001.pck"
 # A studio_render project (.srp), e.g. the HissatsuScene template
 project = "path/to/HissatsuScene.srp"
+# Heads for the texture unit 1 tests: an IE4 head of GO (cp0008a.xc) and an IE5 head (e.g. cp0008a.xc of a Custom Miximax resources/waza folder)
+head_ie4 = "path/to/go/cp0008a.xc"
+head_ie5 = "path/to/ie5/cp0008a.xc"
+# whs0001.pck of Chrono Stone and of Galaxy (their _aa1 move the _texproj1)
+package_cs = "path/to/chrono_stone/whs0001.pck"
+package_galaxy = "path/to/galaxy/whs0001.pck"

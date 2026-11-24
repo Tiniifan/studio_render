@@ -8,6 +8,8 @@ An animation drives targets **by hash**: the nodes of a `.mtn2` are bone hashes,
 
 A **split** (`.mtninf` for a `.mtn2`, `.imminf` for a `.imm2`, `.mtminf` for a `.mtm2`) names a range of frames of an animation (`01` = frames 0 to 62...) with a speed. In the technique archives the splits of every part follow the camera cuts. studio_render shows them on the timeline, and `player_seek(split=...)` goes to one.
 
+The eyes (`DefaultLib.cp_20`) and mouth (`DefaultLib.cp_21`) of an IE5 / IE6 head draw the expression mask with texture unit 0 and its colours with unit 1, so their `.txp` has a `_texproj1` beside the `_texproj0`. Chrono Stone and Galaxy character animations move both with the same keys; GO ones (IE4) only move the `_texproj0`. As a compensation of the preview, when no animation driving a mesh moves its unit 1 projection while unit 0 is moved, studio_render gives unit 1 the move, scale and rotation of unit 0 at the same frame, whatever the engine; the game itself plays the `_texproj1` tracks of its own animations.
+
 ## Tracks
 
 An animation has tracks; a track has nodes (one per target); a node has keys (`Frame`: `Key` = frame number, `Value`).
