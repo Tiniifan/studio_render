@@ -327,7 +327,7 @@ class GLView(QOpenGLWidget):
         view.width, view.height = width, height
         pose = self.scene.camera_at(self.frame) if self.game_camera else None
         if pose is not None:
-            view.update_game(*pose)
+            view.update_game(*pose, far=self.scene.game_camera_far)
         else:
             view.update_orbit()
 
