@@ -42,3 +42,5 @@ mismatch_galactic_fixed = "path/to/fixed/galactic/whs0001.pck"
 # wht0012.pck (rigid meshes under #FIX_TON_12_MDL_SIL) and whd0016.pck of GO
 go_wht0012 = "path/to/go/wht0012.pck"
 go_whd0016 = "path/to/go/whd0016.pck"
+# whs0001.pck of Tir galactique converted with its space background at 6400 to 8000 units, past the far plane of GO
+space_galactic = "path/to/space/galactic/whs0001.pck"

@@ -397,6 +397,7 @@ class CameraState:
             location, aim, fov, roll = pose
             game = {"location": [round(float(v), 4) for v in location], "aim": [round(float(v), 4) for v in aim],
                     "fov": round(math.degrees(fov), 4), "roll": round(math.degrees(roll), 4),
+                    "near": 1.0, "far": self.project.scene.game_camera_far,
                     "cut": self.controller.player.cut_at(self.frame)}
         return {
             "mode": self.mode,

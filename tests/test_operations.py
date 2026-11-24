@@ -316,6 +316,7 @@ def test_camera_player_and_renders(scene, tmp_path):
     assert cameras["cameras"], "the camera archive has cameras"
     camera = call(controller, "camera.get")
     assert camera["mode"] == "game" and camera["drawn"] == "game" and camera["game"] is not None
+    assert (camera["game"]["near"], camera["game"]["far"]) == (1.0, 6000.0), "the far plane of the GO cameras"
     assert call(controller, "camera.set_mode", mode="free", keep_view=True)["mode"] == "free"
     posed = call(controller, "camera.set_pose", location=[0, 10, 50], aim=[0, 10, 0], fov=40)
     assert posed["free"]["fov"] == pytest.approx(40) and posed["free"]["target"] == [0, 10, 0]

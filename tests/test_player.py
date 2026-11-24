@@ -273,6 +273,9 @@ def test_keep_view_from_the_game_camera(fixtures, engine, controller):
     location, aim, fov, roll = controller.project.scene.camera_at(5)
     state = camera.camera_get()
     assert state["drawn"] == GAME and state["game"]["location"] == pytest.approx(list(location), abs=1e-3)
+    assert state["game"]["far"] == controller.project.scene.game_camera_far == 6000.0
+    rendered = controller._render_view(5, 400, 240, GAME)
+    assert np.allclose(rendered.projection, View.perspective(fov, 400 / 240, 1.0, 6000.0)), "renders clip at 6000"
     camera.set_mode(FREE, keep_view=True)
     assert np.allclose(camera.view.target, aim) and np.allclose(camera.view.eye(), location)
     camera.set_mode(GAME)

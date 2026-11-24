@@ -6,6 +6,8 @@ One `.cmr2` (or `.cmr`) file is one camera cut: keyframes of the camera's locati
 
 A camera archive (`whs0096_cam.xv`) holds the cuts of a scene, a technique for example. The cuts play one after the other in the order of `CMR.bin`. studio_render plays each for `frame_count + 1` frames at 30 frames per second, so cut n starts at the sum of the lengths before it. In the technique archives the animation splits (`formats/animation`) follow the same cuts. In studio_render, `camera_get` shows the game camera at the frame shown and the cut it belongs to.
 
+A cut holds no clip planes. Inazuma Eleven GO draws its cameras up to 6000 units (its stadium reaches 5934): what lies farther is not drawn and the screen keeps the clear color. studio_render takes 6000 for the game cameras of IE4 projects and 10000 for the other engines, whose value is not known (`camera_get` gives `near` and `far` of the game camera); the free camera keeps its own planes.
+
 ## Structure
 
 * `.cmr2`: magic `XCMA`; the hash of the cut's name, the frame count, the speed, then one block per track (location, aim, focal length, roll) with its keys and, for each frame, the index of the key at or before it. The track blocks are compressed (both versions).

@@ -16,8 +16,9 @@ Pair = Annotated[list[float], Field(min_length=2, max_length=2)]
 def camera_get(ctl: StudioController) -> dict:
     """The camera: mode ("game" or "free"), drawn (what the player draws: "free" in mode game when the scene has no
     camera), free (the free camera: eye, target, distance, yaw, pitch, fov, roll, near, far), game (the game camera at
-    the frame shown: location, aim, fov, roll, cut {archive, rank, count, label...}; null without one), game_cameras
-    (how many play)."""
+    the frame shown: location, aim, fov, roll, near and far (the clip planes: a camera file has none, far is 6000 for
+    Inazuma Eleven GO as in the game, 10000 for the other engines), cut {archive, rank, count, label...}; null without
+    one), game_cameras (how many play)."""
     return ctl.camera.camera_get()
 
 

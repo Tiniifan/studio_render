@@ -2481,9 +2481,10 @@ class StudioController:
             camera = self.camera.mode
         view = copy_view(self.camera.view)
         view.width, view.height = width, height
-        pose = self.project.scene.camera_at(frame) if camera == GAME else None
+        scene = self.project.scene
+        pose = scene.camera_at(frame) if camera == GAME else None
         if pose is not None:
-            view.update_game(*pose)
+            view.update_game(*pose, far=scene.game_camera_far)
         else:
             view.update_orbit()
         return view
