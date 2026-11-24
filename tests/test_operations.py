@@ -16,6 +16,7 @@ import eleven
 import model
 import ops
 import squirrel
+from conftest import require_engine
 from controller import ControllerError, StudioController
 from player import MonotonicClock
 from preferences import Preferences
@@ -472,6 +473,9 @@ def test_render_introspection(scene):
     refused(controller, "render.engine_resources", "ENGINE_UNKNOWN", engine_id="NOPE")
     inspected = call(controller, "render.material_inspect", asset_path=model_path, mesh="0")
     assert inspected["compile"]["ok"] and inspected["fragment_source"] and inspected["vertex_source"]
+    assert inspected["drawn"] and inspected["not_drawn"] is None
+    assert call(controller, "project.info")["not_drawn"] == []
+    assert call(controller, "asset.get", path=model_path)["model"]["not_drawn"] == []
     refused(controller, "render.material_inspect", "MESH_NOT_FOUND", asset_path=model_path, mesh="99")
     program_hash = inspected["render_program"]["hash"]
     render_default = call(controller, "render.default_get", hash=program_hash)
@@ -594,3 +598,16 @@ def test_every_operation_is_called():
         pytest.skip("the scene operations were skipped (no fixture archives)")
     missing = sorted(set(ops.REGISTRY.operations) - CALLED)
     assert not missing, f"operations never called by tests/test_operations.py: {missing}"
+
+
+def test_meshes_not_drawn_are_reported(fixtures, controller):
+    # A skinned mesh under #FIX_IMG (vertex program #FIX_SPR): the game shows nothing of it, the renderer skips it
+    require_engine("IE4")
+    call(controller, "asset.import", paths=[fixtures.path("mismatch_chaos")])
+    reason = "program #FIX_IMG (#FIX_SPR, rigid), skinned mesh: not drawn in the game"
+    (found,) = call(controller, "project.info")["not_drawn"]
+    assert (found["archive"], found["mesh"], found["reason"]) == ("whs0001_ef3.xc", "effect.wing_10", reason)
+    assert call(controller, "asset.get", path=found["asset"])["model"]["not_drawn"] == [found]
+    inspected = call(controller, "render.material_inspect", asset_path=found["asset"], mesh="effect.wing_10",
+                     compile=False, sources=False)
+    assert inspected["drawn"] is False and inspected["not_drawn"] == reason

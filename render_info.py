@@ -12,6 +12,7 @@ import zlib
 
 import eleven
 import renderer
+import scene as scene_module
 
 LUT_SAMPLE_POINTS = (-1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0)
 
@@ -392,9 +393,11 @@ def material_binding(engine_id, model, mesh, lighting=True, scene_ambient=None):
         textures.append(info)
 
     outline_options, base = renderer.Renderer._outline_options(binding)
+    mismatch = scene_module.program_mismatch(model, mesh, engine_id)
     data = {
         "mesh": mesh.name, "index": mesh.index, "material": mesh.material_name, "drawing_engine": engine_id,
-        "drawn": binding.program is not None, "render_program": render_program,
+        "drawn": binding.program is not None and mismatch is None, "not_drawn": mismatch,
+        "render_program": render_program,
         "program": program_summary(binding.program),
         "combiner_glsl": eleven.combiner().generate_glsl(binding.program) if binding.program is not None else None,
         "textures": textures, "texture_units": list(binding.texture_units),

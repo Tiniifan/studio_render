@@ -7,7 +7,9 @@ from ops.registry import job_result, operation, resource
 def project_info(ctl: StudioController) -> dict:
     """The project open: name, .srp path (null when never saved), engine and its state, unsaved changes, template
     (with the files it accepts), reference script, top level assets, custom object bindings, timeline layers, frame
-    count (30 fps) and number of game cameras."""
+    count (30 fps), number of game cameras, and not_drawn [{asset, archive, mesh, reason}]: the meshes the renderer
+    skips as the game does (a skinned mesh under a rigid vertex program, #FIX_MDL / #FIX_SPR, or a rigid mesh under
+    #FIX_MDS: the game shows nothing of them)."""
     return ctl.project_info()
 
 

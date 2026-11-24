@@ -1,17 +1,10 @@
 """A mesh drawn with a vertex program of the other kind than the mesh is not drawn: the game shows nothing of a skinned
 mesh under #FIX_MDL / #FIX_SPR nor of a rigid mesh under #FIX_MDS. Other vertex programs are drawn as before."""
-import os
-import sys
-import tomllib
-
 import numpy as np
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
-
 import eleven
+from conftest import require_engine
 from model import Mesh, Model
 from scene import Entry, Scene, program_mismatch
 
@@ -84,28 +77,14 @@ def test_engine_render_defaults_give_the_kind():
     assert _drawn(model) == ["skinned_mds_img0", "rigid_img", "rigid_sil"]
 
 
-# With the archives of tests/fixtures.local.toml [files]: mismatch_chaos / mismatch_galactic, whs0001.pck of Tir
-# chaotique / Tir galactique converted with a vertex program of the other kind (wings, fist); mismatch_chaos_fixed /
-# mismatch_galactic_fixed, the same archives with the matching programs; package_alt (whs0001.pck of GO), go_wht0012 and
-# go_whd0016 (wht0012.pck, whd0016.pck of GO).
-
-def _files(*keys):
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures.local.toml")
-    if not os.path.isfile(path):
-        pytest.skip("tests/fixtures.local.toml is missing")
-    with open(path, "rb") as stream:
-        files = tomllib.load(stream).get("files", {})
-    missing = [key for key in keys if not (files.get(key) and os.path.isfile(files[key]))]
-    if missing:
-        pytest.skip(f"fixtures {', '.join(missing)} are needed")
-    return [files[key] for key in keys]
-
+# With the game's archives (tests/fixtures.local.toml, see fixtures.example.toml): mismatch_chaos / mismatch_galactic,
+# whs0001.pck of Tir chaotique / Tir galactique converted with a vertex program of the other kind (wings, fist);
+# mismatch_chaos_fixed / mismatch_galactic_fixed, the same archives with the matching programs; package_alt (whs0001.pck
+# of GO), go_wht0012 and go_whd0016 (wht0012.pck, whd0016.pck of GO).
 
 def _scene(path):
-    if eleven.engine_state("IE4") == "missing":
-        pytest.skip("engine IE4 is missing")
+    require_engine("IE4")
     scene = Scene()
-    scene.install_missing = True
     scene.add_file(path, "IE4")
     return scene
 
@@ -118,14 +97,13 @@ def _frame_meshes(scene, frame):
     return {(item.entry.model.name, item.mesh.name) for item in scene.draw_list(float(frame), None)}
 
 
-@pytest.mark.parametrize("key, fixed_key, archive, meshes, frame", [
-    ("mismatch_chaos", "mismatch_chaos_fixed", "whs0001_ef3.xc", ["effect.wing_10"], 32),
-    ("mismatch_galactic", "mismatch_galactic_fixed", "whs0001_ef3.xc",
+@pytest.mark.parametrize("key, archive, meshes, frame", [
+    ("mismatch_chaos", "whs0001_ef3.xc", ["effect.wing_10"], 32),
+    ("mismatch_galactic", "whs0001_ef3.xc",
      ["effect._300_handCulling_Noskin", "effect._310_hand_Noskin", "effect._320_handOutline_Noskin"], 145),
 ])
-def test_converted_techniques(key, fixed_key, archive, meshes, frame):
-    path, fixed_path = _files(key, fixed_key)
-    scene, fixed = _scene(path), _scene(fixed_path)
+def test_converted_techniques(fixtures, key, archive, meshes, frame):
+    scene, fixed = _scene(fixtures.path(key)), _scene(fixtures.path(key + "_fixed"))
     assert _hidden(scene) == meshes
     assert _hidden(fixed) == []
     expected = {(archive, name) for name in meshes}
@@ -134,6 +112,6 @@ def test_converted_techniques(key, fixed_key, archive, meshes, frame):
 
 
 @pytest.mark.parametrize("key", ["package_alt", "go_wht0012", "go_whd0016"])
-def test_game_archives_hide_nothing(key):
-    (path,) = _files(key)
-    assert _hidden(_scene(path)) == []
+def test_game_archives_hide_nothing(fixtures, key):
+    assert _hidden(_scene(fixtures.path(key))) == []
+

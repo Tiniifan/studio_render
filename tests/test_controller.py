@@ -569,3 +569,18 @@ def test_map_label(fixtures, engine, controller, events, tmp_path):
     controller.save_project(path)
     assert controller.open_project(path)["map"] == model_path
     assert controller.set_map(None)["map"] is None
+
+
+def test_meshes_not_drawn(fixtures, engine, controller):
+    # The rigid fist of Tir galactique under #FIX_MDS_IMG0 (vertex program #FIX_MDS): skipped and reported; the fixed
+    # archive reports nothing
+    controller.import_files([fixtures.path("mismatch_galactic")])
+    found = controller.project_info()["not_drawn"]
+    assert [item["mesh"] for item in found] == [
+        "effect._300_handCulling_Noskin", "effect._310_hand_Noskin", "effect._320_handOutline_Noskin"]
+    assert all(item["reason"] == "program #FIX_MDS_IMG0 (#FIX_MDS, skinned), rigid mesh: not drawn in the game"
+               for item in found)
+    assert controller.asset_get(found[0]["asset"])["model"]["not_drawn"] == found
+    controller.new_project(discard_changes=True)
+    controller.import_files([fixtures.path("mismatch_galactic_fixed")])
+    assert controller.project_info()["not_drawn"] == []

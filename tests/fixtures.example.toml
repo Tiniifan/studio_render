@@ -32,3 +32,13 @@ head_ie5 = "path/to/ie5/cp0008a.xc"
 # whs0001.pck of Chrono Stone and of Galaxy (their _aa1 move the _texproj1)
 package_cs = "path/to/chrono_stone/whs0001.pck"
 package_galaxy = "path/to/galaxy/whs0001.pck"
+# Techniques converted with a vertex program of the other kind than their meshes (a skinned mesh under #FIX_IMG, rigid
+# meshes under #FIX_MDS_IMG0): whs0001.pck of Tir chaotique (wings effect.wing_10) and of Tir galactique (the fist
+# effect._3x0_*_Noskin), then the same archives with the matching programs
+mismatch_chaos = "path/to/mismatch/chaos/whs0001.pck"
+mismatch_chaos_fixed = "path/to/fixed/chaos/whs0001.pck"
+mismatch_galactic = "path/to/mismatch/galactic/whs0001.pck"
+mismatch_galactic_fixed = "path/to/fixed/galactic/whs0001.pck"
+# wht0012.pck (rigid meshes under #FIX_TON_12_MDL_SIL) and whd0016.pck of GO
+go_wht0012 = "path/to/go/wht0012.pck"
+go_whd0016 = "path/to/go/whd0016.pck"

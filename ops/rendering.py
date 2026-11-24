@@ -140,7 +140,9 @@ def render_material_inspect(ctl: StudioController, asset_path: str, mesh: str, l
     lighting (on or off, the light, scene ambient, the lighting material and its tables, the environment uniforms),
     options (shader options), vertex_kind ("archive": the vertex stage translated from its shader binary,
     "studio_render": StudioRender's), vertex_source and fragment_source (the final GLSL, without the #version line),
-    compile (ok, vertex_used, errors) and the outline options. drawn is false when the mesh has no program.
+    compile (ok, vertex_used, errors) and the outline options. drawn is false when the mesh has no program, or when
+    its vertex program is of the other kind than the mesh (not_drawn says why: a skinned mesh under #FIX_MDL /
+    #FIX_SPR, a rigid mesh under #FIX_MDS; the game shows nothing of it).
     Errors: MESH_NOT_FOUND (details.meshes), NOT_A_MODEL, ASSET_NOT_FOUND.
 
     Args:

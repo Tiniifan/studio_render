@@ -422,7 +422,16 @@ class StudioController:
             "layers": [layer.asset.path for layer in project.layers],
             "frame_count": max(scene.frame_count, project.layers_end(), 0),
             "cameras": len(scene.cameras),
+            "not_drawn": self._not_drawn(scene.entries),
         }
+
+    @staticmethod
+    def _not_drawn(entries):
+        """[{asset, archive, mesh, reason}] of the meshes of scene entries the renderer skips as the game does (a
+        vertex program of the other kind than the mesh, scene.Entry.hidden_meshes)."""
+        return [{"asset": entry.owner.path if entry.owner is not None else None, "archive": entry.model.name,
+                 "mesh": entry.model.meshes[index].name, "reason": reason}
+                for entry in entries for index, reason in sorted(entry.hidden_meshes.items())]
 
     def asset_summary(self, asset):
         project = self.project
@@ -480,6 +489,7 @@ class StudioController:
                 data["files_error"] = str(error)
         if asset.model is not None:
             parts = list(asset.model.walk())
+            entries = [entry for entry in self.project.scene.entries if any(entry.model is part for part in parts)]
             data["model"] = {
                 "meshes": [{"name": mesh.name, "material": mesh.material_name} for part in parts for mesh in part.meshes],
                 "bones": sum(len(part.bones) for part in parts),
@@ -487,6 +497,7 @@ class StudioController:
                 "textures": sorted({str(name) for part in parts for name in part.textures}),
                 "animations": sorted({str(name) for part in parts for name in part.animations}),
                 "cameras": sum(len(part.cameras) for part in parts),
+                "not_drawn": self._not_drawn(entries),
             }
         return data
 
