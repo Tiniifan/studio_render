@@ -16,7 +16,7 @@ The 3DS draws with the PICA200 GPU: a fixed fragment pipeline (texture combiners
 5. **Shaders** (`shaders.py`): the vertex and fragment GLSL sources (from the shipped `gls/VTX*.vert` / `FRG*.frag`), with the combiner program inserted; outlines are drawn by a second pass (`player_set_display(outlines=...)`).
 6. **Vertex programs** (`vertex_binary.py`, `.shdc`): a PICA200 vertex shader of the archive (a DVLE) translated to GLSL instruction by instruction (registers v0-v15, c0-c95, outputs to the fragment stage). Meshes are deformed by their armature on the CPU (`animation.py`), so bones are the identity there.
 
-Textures are sRGB: the shader works on the stored values and writes display values, blended in display space like the 3DS. Mipmaps follow StudioRender's atlas layout.
+Textures are uploaded as they are stored, without colour space conversion: the sampler filters (bilinear, wrap, mipmaps) and the combiner works on the stored 8 bit values, and the frame is blended on them, like the PICA200. Mipmaps follow StudioRender's atlas layout. The vertex stage gets the three UV sets of the mesh (`atr_tx0`..`atr_tx2`); the third one (`uv2`, read by `#FIX_MDL`, `#FIX_IMG_T2M1` and the programs of the archives, often for a noise or a mask on texture unit 2) is read by studio_render itself, see `formats/xmpr`.
 
 ## Draw order
 

@@ -14,7 +14,7 @@ A model is a set of meshes, each drawn with one material and one render program.
 * Node table: the hashes of the bones the mesh uses, in the order the vertices first use them.
 * Names: the mesh name and the material name, shift-jis, zero-terminated.
 
-Vertex attributes, all float32: position (3), tint (4), normal (3), UV 0 (2), UV 1 (2), weights (4), bone indices (4), color (4). A tint that is the same on every vertex is stored once for the whole mesh (a fixed attribute).
+Vertex attributes, all float32: position (3), tint (4), normal (3), UV 0 (2), UV 1 (2), UV 2 (2), weights (4), bone indices (4), color (4). A tint that is the same on every vertex is stored once for the whole mesh (a fixed attribute). UV 2 (the seventh slot of the attribute table, `atr_tx2`) is drawn by the viewer but not read by the editing library.
 
 ## In the editing library
 
@@ -49,6 +49,7 @@ Helpers: `vertex_count`, `triangle_count`, `skinned`, `bounds()`, `delete_triang
 * **Skinned and rigid render programs.** A skinned mesh needs a skinned render program (e.g. `#FIX_MDS`, `#FIX_TON_12`), a rigid one a rigid program (e.g. `#FIX_MDL`, `#FIX_IMG`). Validate warns on a mismatch and on a program that neither the archive's render library nor the engine knows (studio_render then draws the mesh with the engine's default program). The render defaults of an engine are the files of its `render_defaults/` folder, see `docs_read("rendering")`; `mesh_summary` shows the program of a mesh. A mesh drawn with a vertex program of the other kind (a skinned mesh under `#FIX_MDL` / `#FIX_SPR`, a rigid mesh under `#FIX_MDS`) is not visible in the game, and studio_render does not draw it either (`not_drawn` in `project_info`, `asset_get` and `render_material_inspect`).
 * At most 65535 vertices after merging (16-bit indices); every array has one row per vertex; at least one triangle.
 * **Outlined meshes store every triangle twice**, the second copy reversed: the outline hull drawn by the `.sil` (see `formats/xcsl`). Keep both copies when you delete or add triangles.
+* **The third UV set is not kept.** The editing library reads and writes UV 0 and UV 1 only: saving a mesh that has a UV 2 (meshes drawn with `#FIX_IMG_T2M1` or a threshold combiner, whose texture unit 2 reads it) drops it, and texture unit 2 is then read at one point. Leave such meshes unchanged.
 * `name` and `material` should stay ASCII: the writer counts their length in characters, not bytes (validate warns).
 * The material must exist in the archive (`archive.material_names()`); a new material is a structural change.
 * Renaming a mesh changes its hash: animations, outlines and RES.bin still use the old one. Not supported yet.
