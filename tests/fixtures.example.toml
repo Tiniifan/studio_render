@@ -26,6 +26,9 @@ package_alt = "path/to/whs0001.pck"
 package_v2 = "path/to/kka0001.pck"
 # A studio_render project (.srp), e.g. the HissatsuScene template
 project = "path/to/HissatsuScene.srp"
+# A technique with a success and a failure branch, rendered in that project by test_headless: its .pck and its .nut
+technique_package = "path/to/technique/whd0001.pck"
+technique_script = "path/to/technique/whd0001.nut"
 # Heads for the texture unit 1 tests: an IE4 head of GO (cp0008a.xc) and an IE5 head (e.g. cp0008a.xc of a Custom Miximax resources/waza folder)
 head_ie4 = "path/to/go/cp0008a.xc"
 head_ie5 = "path/to/ie5/cp0008a.xc"

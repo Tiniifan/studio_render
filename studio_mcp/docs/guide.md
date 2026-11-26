@@ -80,6 +80,7 @@ Every refusal is `{code, message, details}`: the `code` is stable, the `message`
 | `ENGINE_UNKNOWN`, `ENGINE_NOT_INSTALLED`, `ENGINE_MISSING`, `ENGINE_INSTALL_FAILED`, `NO_UPDATE` | Engines: install with `engine_install` or `install_engine` / `install_if_missing`; `ENGINE_MISSING`: its zip is not there. |
 | `ASSET_NOT_FOUND`, `AMBIGUOUS_ASSET` | Give an asset path from `asset_list` (`details.candidates`). |
 | `LOCKED_ASSET`, `NOT_TAKEN`, `REPLACE_REFUSED` | The template refuses it. |
+| `IMPORT_REFUSED` | `studio_render_cli headless`: a file was not taken by the project (its `import` line lists it in `not_taken`, `refused` or `failed`). |
 | `INVALID_NAME`, `ASSET_EXISTS`, `NOT_EXPORTABLE`, `NO_THUMBNAIL`, `UNSUPPORTED_FILE`, `READ_FAILED`, `SCRIPTS_DISABLED` | Assets. |
 | `NOTHING_TO_RENDER` | `asset_preview*`: the asset has nothing to draw on its own (an image, a script, a text, a camera, an animation or skeleton without meshes): preview a model or a custom object (`details.kind`). |
 | `NOT_AN_ARCHIVE`, `EDIT_FAILED`, `VALIDATION_FAILED`, `NOTHING_TO_UNDO` | Archive editing (`archive_edit`, `texture_set`, the structural edits): `EDIT_FAILED` is a change the library refuses (no such mesh, texture or material, a name already taken, RES.bin that does not number the files one for one: the message says which); `VALIDATION_FAILED` an archive that would be inconsistent or unreadable (`details.validation.errors`), nothing changed. |

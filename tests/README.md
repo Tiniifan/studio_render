@@ -14,6 +14,7 @@ Run from the repository root. The tests are headless (no Qt window); the render 
 | `test_engines.py` | `eleven.engine_ids`, `engine_state`, composite engines (`IE4+IE5`), `ensure_game` |
 | `test_archives.py` | `model.read` on each fixture, `assets.classify`, the model cache, XPCK `open_file` → `pack_archive_bytes` → `open_file` |
 | `test_render.py` | scenes rendered by `main.py --screenshot`, compared with reference PNGs |
+| `test_headless.py` | `cli.py headless`: `--capabilities`, PNG frames and the `.mp4` of both branches of a technique (`technique_package`, `technique_script`) in the `project`, which stays unchanged; the built `studio_render_cli.exe` (`STUDIO_RENDER_BUILD`, or `out/<version>/studio_render`) |
 | `test_skill_script.py` | `SkillScript.parse` of an inline technique script, `_success` true and false |
 
 ## Fixtures (game files)

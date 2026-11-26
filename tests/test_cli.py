@@ -180,6 +180,21 @@ def test_help_json_and_docs_without_target():
     assert _json_error(["docs", "read", "nothing"], 3)["code"] == "DOC_NOT_FOUND"
 
 
+def test_headless_builtin(tmp_path):
+    """headless is a built-in command with a contract of its own (JSON lines, see test_headless.py): listed in the
+    catalog, its help is its parser's, it does not run inside a script, and it needs no target."""
+    data = _json_out(["help", "--json"])
+    assert "headless" in [entry["command"] for entry in data["builtins"]]
+    code, out, _ = _run(["help", "headless"], output="human")
+    assert code == 0 and "--capabilities" in out and "frames" in out
+    script = tmp_path / "steps.txt"
+    script.write_text("headless --capabilities\n", encoding="utf-8")
+    assert _json_error(["run", str(script)], 2)["code"] == "USAGE"
+    done = subprocess.run([sys.executable, CLI, "--json", "headless", "--capabilities"], capture_output=True,
+                          cwd=ROOT, timeout=120)
+    assert done.returncode == 0 and json.loads(done.stdout)["operations"] == ["frames", "mp4"]
+
+
 def test_preferences_in_the_console(tmp_path, monkeypatch):
     """preferences set/get are standalone: the console changes the .ini without a project (here a file of the test)."""
     import controller as controller_module

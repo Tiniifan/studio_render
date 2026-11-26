@@ -54,11 +54,12 @@ studio_render_cli session stop --all --kill
 | 5 | unsaved changes (`UNSAVED_CHANGES`) |
 | 10 | internal error (a bug: `details.traceback`) |
 
-## shell, run, mcp
+## shell, run, mcp, headless
 
 * `studio_render_cli --session ocean shell`: an interactive console on a target, one command per line (`help`, `exit`).
 * `studio_render_cli --session ocean run steps.txt`: a file of commands, one per line, `#` for comments; stops at the first error (`--keep-going`: goes on, the exit code is the first error's).
 * `studio_render_cli mcp`: an MCP server on stdin/stdout for MCP clients (`claude mcp add studio_render -- studio_render_cli mcp`): a proxy to `--session NAME` / `--attach`; without a target, to the one window serving MCP, else a server without a window in this process (`--headless` forces it, `--gui` starts a window).
+* `studio_render_cli headless`: renders of a technique without a window, a target or an engine install, with a contract of its own for the programs that call it: `headless --capabilities` prints `{"headless": 1, "operations": ["frames", "mp4"], "version": ...}`; `headless frames PROJECT.srp --frames-dir DIR (--count N [--seed S] | --frames 0,12,40) [--failure-branch] [--size 400x240] FILE...` writes `DIR/frame_012.png`...; `headless mp4 PROJECT.srp --mp4 OUT.mp4 [--failure OUT_FAILURE.mp4] FILE...` writes the success branch, then the failure branch. The files (the `.pck` and the `.nut` of a technique) are imported in their order into the project, which is never saved; the frames are drawn with the game cameras. stdout carries only JSON lines, one per step (`import`, `frames`, `frame`, `progress`, `exported`, `error`); the exit codes are those above. `headless --help` gives the options.
 
 ## Examples
 

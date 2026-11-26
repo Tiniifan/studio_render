@@ -74,8 +74,8 @@ Copy this list into your task plan and tick every item (write "n/a" with a reaso
 * **Operation names**: `domain.verb`, lower case, `[a-z][a-z0-9_]*` words. Getters are `*.get` / `*.list` /
   `*.summary`, setters `*.set` / `*.set_<thing>`. MCP tool = `.` → `_` (`layer.align_to_cut` → `layer_align_to_cut`),
   console = words with `-` for `_` (`layer align-to-cut`, the `_` spelling also works).
-* **Reserved console names.** Domains must not be `help`, `session`, `shell`, `run`, `mcp` (the console's built-in
-  commands). Parameters must not be named `project`, `session`, `attach`, `window`, `dry_run`, `save_as`, `json`,
+* **Reserved console names.** Domains must not be `help`, `session`, `shell`, `run`, `mcp`, `headless` (the console's
+  built-in commands). Parameters must not be named `project`, `session`, `attach`, `window`, `dry_run`, `save_as`, `json`,
   `human`, `args`, `install_project_engine`, nor `out` on an operation returning an `Image` (the console's own
   options; `cli.build_parser` raises `ValueError` on a collision).
 * **Parameters**: the first parameter is also positional in the console when it is a `str` (or `str | None`). Lists

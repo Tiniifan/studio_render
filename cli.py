@@ -1,7 +1,8 @@
 """studio_render_cli: the console of studio_render (python cli.py ..., studio_render_cli.exe once built).
 
 Every operation of the registry (ops/) is a command: the operation layer.update is "layer update", its parameters are
-options. help --json gives the whole catalog. The built-in commands: help, session, shell, run, mcp.
+options. help --json gives the whole catalog. The built-in commands: help, session, shell, run, mcp, headless.
+headless renders a technique without a window or a target and has its own contract (JSON lines, see headless.py).
 
 Arguments of a command (the same rule for every operation):
 * every parameter is an option --name (with "-" for "_"): --discard-changes, --frame 12;
@@ -69,6 +70,7 @@ BUILTINS = {
     "shell": "an interactive console on a target",
     "run": "runs a file of commands, one per line",
     "mcp": "MCP server on stdin/stdout for MCP clients (a proxy to a window or a session, or without a window)",
+    "headless": "renders of a technique without a window (PNG frames, .mp4), as JSON lines on stdout",
 }
 LAST = "last"
 SESSION_NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
@@ -94,6 +96,17 @@ class _Exit(Exception):
     def __init__(self, status):
         super().__init__(status)
         self.status = status
+
+
+def headless_argv(argv):
+    """The arguments of headless when argv runs it (only --json / --human before it), else None. headless is routed
+    before the parser: its options are its own (argparse's REMAINDER would take its first option for the console's)."""
+    for index, word in enumerate(argv):
+        if word == "headless":
+            return list(argv[index + 1:])
+        if word not in ("--json", "--human"):
+            return None
+    return None
 
 
 def exit_code(code):
@@ -365,6 +378,11 @@ def build_parser(registry=None):
     mode.add_argument("--headless", action="store_true", help="always serve in this process, without a window")
     mode.add_argument("--gui", action="store_true", help="no window runs: start one (main.py --mcp) and proxy to it")
     mcp.add_argument("--engine", help="engine of the empty project (without a window)")
+
+    headless = commands.add_parser("headless", help=BUILTINS["headless"], prog="studio_render_cli headless",
+                                   add_help=False)
+    headless.set_defaults(_command="headless")
+    headless.add_argument("args", nargs=argparse.REMAINDER, help="headless --help: its operations and options")
 
     # The operations, by domain
     domains = {}
@@ -775,6 +793,9 @@ class Console:
         argv = list(argv)
         ns = None
         try:
+            rest = headless_argv(argv)
+            if rest is not None:
+                return self.headless(rest)
             ns = self.parser.parse_args(argv)
             command = getattr(ns, "_command", None)
             if command is None:
@@ -815,7 +836,16 @@ class Console:
             return run_file(self, ns)
         if command == "mcp":
             return mcp_command(ns)
+        if command == "headless":
+            return self.headless(ns.args)
         raise CliError("USAGE", f"Unknown command {command}.")
+
+    def headless(self, argv):
+        """headless: its own JSON lines on the real stdout (see headless.py)."""
+        if self.nested:
+            raise CliError("USAGE", "headless cannot run inside a shell or a script.")
+        import headless
+        return headless.main(argv)
 
     def emit_result(self, data, ns):
         self.emit(data, self.mode(ns))
@@ -840,6 +870,10 @@ class Console:
                       "2 usage, 3 refused, 4 engine, 5 unsaved, 10 internal.",
                       "help COMMAND: its options. help --json: the whole catalog. docs read guide: the guide."]
             self.emit(None, "human", "\n".join(lines))
+            return EXIT_OK
+        if words == ["headless"]:
+            import headless
+            self.emit(None, "human", headless.build_parser().format_help())
             return EXIT_OK
         if len(words) == 1 and words[0] in BUILTINS:
             try:
@@ -1327,6 +1361,11 @@ def main(argv=None, registry=None):
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and not stream.isatty() and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    rest = headless_argv(argv)
+    if rest is not None:
+        # Its own contract (JSON lines, no target), without loading the registry
+        import headless
+        return headless.main(rest)
     console = Console(registry)
     try:
         return console.execute(argv)
