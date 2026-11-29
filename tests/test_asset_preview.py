@@ -1,4 +1,4 @@
-"""One asset alone (preview.py, StudioController.asset_preview*, the asset.preview operations over MCP, the AssetPlayer
+"""One asset alone (core/preview.py, StudioController.asset_preview*, the asset.preview operations over MCP, the AssetPlayer
 dialog): what the scene holds, the frames and splits played, the camera, the refusals. The renders use the local
 fixture archives and are skipped without them; the refusals need no game data."""
 import argparse
@@ -11,10 +11,10 @@ import numpy as np
 import pytest
 from PIL import Image
 
-import model
-import preview as preview_module
-from controller import ControllerError, StudioController
-from preferences import Preferences
+from core import model
+from core import preview as preview_module
+from core.controller import ControllerError, StudioController
+from core.preferences import Preferences
 
 EFFECT = "ega0001.xc"                       # a model with an animation of its own (234 frames)
 SPLIT_EFFECT = "whs0096.pck/whs0096_ef1.xc"  # a model of a package whose animation has the splits 01 to 05
@@ -239,7 +239,7 @@ def window(tmp_path, monkeypatch):
     if QtWidgets.QApplication.instance() is None:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    import viewer
+    from gui import viewer
     monkeypatch.setattr(viewer, "Preferences", lambda: Preferences(str(tmp_path / "studio_render.ini")))
     monkeypatch.setattr(viewer.MainWindow, "_render_next_thumbnail", lambda self, force=False: None)
     window = viewer.MainWindow(argparse.Namespace(files=[], engine="IE4"))
@@ -249,7 +249,7 @@ def window(tmp_path, monkeypatch):
 
 
 def test_asset_player_dialog(fixtures, engine, window):
-    import asset_windows
+    from gui import asset_windows
     window, app = window
     controller = window.controller
     controller.import_files([fixtures.path("effect"), fixtures.path("package")])

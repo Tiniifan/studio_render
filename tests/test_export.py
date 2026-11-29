@@ -16,12 +16,12 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from PIL import Image
 
-import assets
+from core import assets
 import export as export_module
-import model
+from core import model
 from conftest import require_engine
-from controller import ControllerError, StudioController
-from preferences import Preferences
+from core.controller import ControllerError, StudioController
+from core.preferences import Preferences
 from studio_mcp.dispatch import OwnerThread
 from studio_mcp.server import HttpServer, build_server
 from test_cli import _json_out

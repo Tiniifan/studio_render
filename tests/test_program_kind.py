@@ -3,10 +3,10 @@ mesh under #FIX_MDL / #FIX_SPR nor of a rigid mesh under #FIX_MDS. Other vertex 
 import numpy as np
 import pytest
 
-import eleven
+from core import eleven
 from conftest import require_engine
-from model import Mesh, Model
-from scene import Entry, Scene, program_mismatch
+from core.model import Mesh, Model
+from core.scene import Entry, Scene, program_mismatch
 
 
 def _mesh(name, program, skinned):

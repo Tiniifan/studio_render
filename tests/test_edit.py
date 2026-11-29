@@ -12,10 +12,10 @@ import numpy as np
 import pytest
 
 import edit
-import model
+from core import model
 import ops
-from controller import ControllerError, StudioController
-from preferences import Preferences
+from core.controller import ControllerError, StudioController
+from core.preferences import Preferences
 
 ARCHIVES = ("model", "effect", "animation", "camera", "package_alt")
 
@@ -225,7 +225,7 @@ def test_animation_split_and_camera(fixtures):
 @pytest.mark.parametrize("name", edit.COMPRESSIONS)
 def test_compression(fixtures, name):
     """Every compression of the addon writes files that decode the same; the blocks use it; the global comes back."""
-    import eleven
+    from core import eleven
     compressor = eleven.module("compression.compressor")
     previous = compressor.default_compression
     archive = edit.open_archive(fixtures.path("model"), fixtures.engine, compression=name, best_pixel_format=False)
@@ -251,7 +251,7 @@ def test_compression(fixtures, name):
 
 
 def test_best_pixel_format_and_restored_global(fixtures):
-    import eleven
+    from core import eleven
     compressor = eleven.module("compression.compressor")
     best = eleven.module("formats.texture.best_pixel_format")
     previous = compressor.default_compression
@@ -473,7 +473,7 @@ def test_read_operations(controller):
 # The console and the MCP server
 
 def test_console_archive_edit(controller, tmp_path):
-    import cli
+    from console import cli
     ctl, path = controller
     top = _top(ctl, path)
     srp = str(tmp_path / "console.srp")

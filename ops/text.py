@@ -1,5 +1,5 @@
 """Texts: picture assets drawn with a bitmap font of the game, placed in the timeline like images."""
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation
 
 

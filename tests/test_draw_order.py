@@ -12,13 +12,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import assets as assets_module
-import eleven
-import renderer as renderer_module
-from assets import Asset
-from model import Mesh, Model
-from project import Project, ProjectError
-from scene import Entry, Scene
+from core import assets as assets_module
+from core import eleven
+from core import renderer as renderer_module
+from core.assets import Asset
+from core.model import Mesh, Model
+from core.project import Project, ProjectError
+from core.scene import Entry, Scene
 
 
 def _mesh(name, bucket, alpha=1.0):

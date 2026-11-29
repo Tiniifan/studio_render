@@ -16,8 +16,8 @@ from PIL import Image
 
 import ops
 from conftest import ROOT
-from controller import StudioController
-from preferences import Preferences
+from core.controller import StudioController
+from core.preferences import Preferences
 from studio_mcp.dispatch import OwnerThread
 from studio_mcp import instances
 from studio_mcp.server import HttpServer, build_server
@@ -45,7 +45,7 @@ def _png(result):
 # Without a window, on stdio
 
 def test_headless_stdio():
-    params = StdioServerParameters(command=sys.executable, args=[os.path.join(ROOT, "main.py"), "--mcp-headless"],
+    params = StdioServerParameters(command=sys.executable, args=[os.path.join(ROOT, "gui", "main.py"), "--mcp-headless"],
                                    cwd=ROOT)
 
     async def session():

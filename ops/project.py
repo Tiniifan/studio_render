@@ -1,5 +1,5 @@
 """Operations on the project: what it is, new, open, save, close."""
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import job_result, operation, resource
 
 

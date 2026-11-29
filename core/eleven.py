@@ -13,7 +13,7 @@ import os
 import sys
 import types
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 _PACKAGES = (
     "", "compression", "formats", "formats/archive", "formats/model", "formats/texture", "formats/texture/pixel_formats",

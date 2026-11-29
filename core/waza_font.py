@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image
 
 NAME = "Waza Font"
-ATLAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "waza_font.png")
+ATLAS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts", "waza_font.png")
 LETTER_DISPLACEMENT = 5
 LINE_SPACE = 2
 

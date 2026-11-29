@@ -1,4 +1,4 @@
-"""The console (cli.py): the parser generated from the registry, the targets (--project, sessions, --attach), the
+"""The console (console/cli.py): the parser generated from the registry, the targets (--project, sessions, --attach), the
 JSON output and the exit codes, run, help --json, and the stdio MCP proxy (mcp) through the SDK client."""
 import asyncio
 import io
@@ -13,18 +13,18 @@ import pytest
 from mcp import Client, StdioServerParameters
 from PIL import Image
 
-import cli
+from console import cli
 import ops
 from conftest import ROOT, require_engine
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation
-from preferences import Preferences
+from core.preferences import Preferences
 from studio_mcp import instances
 from studio_mcp.dispatch import OwnerThread
 from studio_mcp.server import HttpServer, build_server
 from test_registry import _counting_registry
 
-CLI = os.path.join(ROOT, "cli.py")
+CLI = os.path.join(ROOT, "console", "cli.py")
 
 
 @pytest.fixture(autouse=True)
@@ -197,7 +197,7 @@ def test_headless_builtin(tmp_path):
 
 def test_preferences_in_the_console(tmp_path, monkeypatch):
     """preferences set/get are standalone: the console changes the .ini without a project (here a file of the test)."""
-    import controller as controller_module
+    from core import controller as controller_module
     path = str(tmp_path / "studio_render.ini")
     monkeypatch.setattr(controller_module, "Preferences", lambda: Preferences(path))
     assert _json_out(["preferences", "set", "--key", "mcp_port", "--value", "9100"])["mcp_port"] == 9100
@@ -259,7 +259,7 @@ def test_project_one_shot(srp, tmp_path):
 
 def test_asset_preview_in_the_console(fixtures, tmp_path):
     """asset preview / preview-info / preview-sheet / preview-video on a project holding an effect and a picture."""
-    import model
+    from core import model
     engine = require_engine(fixtures.engine)
     controller = StudioController(engine, Preferences(str(tmp_path / "studio_render.ini")))
     try:
@@ -337,7 +337,7 @@ def test_attach(window, srp):
 
 
 def test_mcp_proxy(window):
-    """cli.py mcp (no target, one window runs): a transparent proxy of its tools, resources and progress."""
+    """console/cli.py mcp (no target, one window runs): a transparent proxy of its tools, resources and progress."""
     params = StdioServerParameters(command=sys.executable, args=[CLI, "mcp"], cwd=ROOT, env=dict(os.environ))
 
     async def session():

@@ -9,12 +9,12 @@ import os
 
 
 def run_headless(engine=None):
-    """main.py --mcp-headless: the server on stdin/stdout, without Qt. One thread owns the controller (OwnerThread),
+    """gui/main.py --mcp-headless: the server on stdin/stdout, without Qt. One thread owns the controller (OwnerThread),
     the player runs on a virtual clock, renders use an OpenGL context without a window. Returns at the end of the
     connection."""
     import asyncio
 
-    from controller import StudioController
+    from core.controller import StudioController
     from studio_mcp.dispatch import OwnerThread
     from studio_mcp.server import build_server, run_stdio
 
@@ -25,13 +25,13 @@ def run_headless(engine=None):
         asyncio.run(run_stdio(server))
     finally:
         owner.stop()
-        import model
+        from core import model
         model.shutdown_pool()
     return 0
 
 
 def serve_session(name, project=None, engine=None, install_engine=False, port=0, ready=None):
-    """cli.py session start: the server without a window on streamable HTTP, for the console (a detached process).
+    """console/cli.py session start: the server without a window on streamable HTTP, for the console (a detached process).
 
     The project is opened first (its errors are raised: ControllerError); then the instance file (kind session) is
     written and ready(instance data) is called. Returns when POST /shutdown is accepted: refused with UNSAVED_CHANGES
@@ -39,7 +39,7 @@ def serve_session(name, project=None, engine=None, install_engine=False, port=0,
     import asyncio
     import threading
 
-    from controller import ControllerError, StudioController
+    from core.controller import ControllerError, StudioController
     from ops import error_json
     from studio_mcp.dispatch import OwnerThread
     from studio_mcp.instances import SESSION, remove_instance, write_instance
@@ -82,6 +82,6 @@ def serve_session(name, project=None, engine=None, install_engine=False, port=0,
         if http is not None:
             http.stop()
         owner.stop()
-        import model
+        from core import model
         model.shutdown_pool()
     return 0

@@ -1,8 +1,8 @@
-"""Settings kept between sessions in studio_render.ini, next to main.py (next to studio_render.exe once built)."""
+"""Settings kept between sessions in studio_render.ini, at the root of the sources (next to studio_render.exe once built)."""
 import configparser
 import os
 
-import app_paths
+from core import app_paths
 
 # A built studio_render keeps its modules in _internal: the settings stay next to the exes the user sees
 FOLDER = app_paths.app_folder()

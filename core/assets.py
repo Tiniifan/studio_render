@@ -5,8 +5,8 @@ An archive that holds other archives (a .pck) is a package: it shows as a folder
 import itertools
 import os
 
-import eleven
-import squirrel
+from core import eleven
+from core import squirrel
 
 ARCHIVE_EXTENSIONS = (".xc", ".xv", ".xk", ".pck")
 SCRIPT_EXTENSIONS = (".nut", ".nutb")

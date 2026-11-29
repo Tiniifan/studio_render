@@ -9,7 +9,7 @@ refusal raises ControllerError with a stable code. The window, the MCP server an
 No Qt here. The window follows the controller through its signals (project_changed, assets_changed, engine_changed,
 saving, saved, toast, frame_changed, player_changed, camera_changed, layers_changed, success_changed) and does the GPU
 part of its own view itself: releasing the scene, thumbnails, redrawing. The renders the controller makes
-(render_frame, export_mp4) use an OpenGL context of their own, without a window (offscreen.py).
+(render_frame, export_mp4) use an OpenGL context of their own, without a window (core/offscreen.py).
 
 Threads: the controller is used from one thread, its owner (the Qt thread in the window). Long work (reading archives,
 installing an engine) runs as a Job in a worker thread; what must run on the owner thread afterwards (cache
@@ -30,15 +30,15 @@ import threading
 import time
 import traceback
 
-import assets as assets_module
-import eleven
+from core import assets as assets_module
+from core import eleven
 import export as export_module
-import images
-import model as model_module
-import project as project_module
-import squirrel
-from preferences import Preferences
-from project import Project, ProjectError, ProjectVersionError
+from core import images
+from core import model as model_module
+from core import project as project_module
+from core import squirrel
+from core.preferences import Preferences
+from core.project import Project, ProjectError, ProjectVersionError
 
 
 class ControllerError(Exception):
@@ -325,12 +325,12 @@ class StudioController:
     install, while the owner parts of jobs keep running there (the window keeps drawing behind a progress dialog).
     Default: call_on_owner.wait_job when it has one (an OwnerThread), else job.wait() (enough without an owner loop,
     where the owner parts run on the worker thread).
-    clock: the clock of the playback (player.py): MonotonicClock in the window, a VirtualClock by default (headless).
+    clock: the clock of the playback (core/player.py): MonotonicClock in the window, a VirtualClock by default (headless).
 
     player (PlayerState) and camera (CameraState) hold the frame, the playback and the camera of the player."""
 
     def __init__(self, engine=None, preferences=None, call_on_owner=None, wait_job=None, clock=None):
-        from player import CameraState, PlayerState
+        from core.player import CameraState, PlayerState
         self.preferences = preferences if preferences is not None else Preferences()
         self.call_on_owner = call_on_owner or (lambda fn: fn())
         self._owner_loop = call_on_owner is not None     # call_on_owner reaches a thread that runs a loop
@@ -468,7 +468,7 @@ class StudioController:
     def asset_get(self, path):
         """The summary of an asset with its size, the files of its archive and what its model holds; previewable:
         asset_preview draws it alone."""
-        import preview as preview_module
+        from core import preview as preview_module
         asset = self.find(path)
         data = self.asset_summary(asset)
         content = asset.data if isinstance(asset.data, (bytes, bytearray)) else None
@@ -620,7 +620,7 @@ class StudioController:
         compression (BEST, NONE, LZ10, HUFFMAN_4, HUFFMAN_8, RLE), mcp_port (1024 to 65535).
 
         A home project that disappears later stays set: the window shows it as missing and does not open it."""
-        from preferences import COMPRESSIONS, PORTS
+        from core.preferences import COMPRESSIONS, PORTS
         prefs = self.preferences
         if key == "engine":
             self.set_default_engine(str(value or ""))
@@ -1242,7 +1242,7 @@ class StudioController:
             if asset.image is not None:
                 asset.thumbnail = images.thumbnail(asset.image)
             elif asset.kind == assets_module.CUSTOM or asset.model is not None:
-                import offscreen as offscreen_module
+                from core import offscreen as offscreen_module
                 if asset.kind == assets_module.CUSTOM:
                     models = [member.model for member in asset.members if member.model is not None]
                 else:
@@ -2014,7 +2014,7 @@ class StudioController:
             path, lambda archive: archive.assign_material(_key(mesh), material).summary(), commit, render,
             label="material assigned")
 
-    # Render introspection: what StudioRender draws with (render_info.py), read only
+    # Render introspection: what StudioRender draws with (core/render_info.py), read only
 
     def _render_engines(self, engine_id=None):
         """(engine id, the studio_eleven engines a lookup tries in order): the engine given (or the project's), or
@@ -2030,7 +2030,7 @@ class StudioController:
 
     def _engine_lookup(self, engine_id, find):
         """find(part) on each engine of engine_id until one has the resource; the result gets "engine"."""
-        import render_info
+        from core import render_info
         engine_id, parts = self._render_engines(engine_id)
         missing = None
         for part in parts:
@@ -2042,7 +2042,7 @@ class StudioController:
 
     def render_engine_resources(self, engine_id=None):
         """The render data of an installed engine (the project's by default); a composite engine gives its parts."""
-        import render_info
+        from core import render_info
         engine_id, parts = self._render_engines(engine_id)
         if len(parts) == 1:
             return render_info.engine_resources(engine_id)
@@ -2050,7 +2050,7 @@ class StudioController:
 
     def render_default_get(self, engine_id=None, name=None, hash=None):
         """A render default of an engine by name ("#FIX_TON_12_SIL") or by render program hash (int or "0x...")."""
-        import render_info
+        from core import render_info
         if (name is None) == (hash is None):
             raise ControllerError("INVALID_ARGUMENT", "Give either name or hash.")
         program_hash = None
@@ -2064,7 +2064,7 @@ class StudioController:
     def _archive_resource(self, path, file, read):
         """read(archive) on an archive asset, an EditError (no such file) as FILE_NOT_FOUND."""
         import edit
-        import render_info
+        from core import render_info
         asset, archive = self._open_archive(path)
         try:
             return dict(read(archive), asset=asset.path)
@@ -2089,7 +2089,7 @@ class StudioController:
     def render_combiner_get(self, engine_id=None, name=None, asset_path=None, file=None):
         """A combiner of an engine (name) or of the render library of an archive (asset_path + file, a .cmb by
         file, name or index): its stages, the program built from them and its GLSL."""
-        import render_info
+        from core import render_info
         self._resource_source(name, asset_path, file)
         if asset_path is None:
             return self._engine_lookup(engine_id, lambda part: render_info.engine_combiner(part, name))
@@ -2102,7 +2102,7 @@ class StudioController:
     def render_atr_get(self, engine_id=None, name=None, asset_path=None, file=None):
         """An ATR render state: a preset of an engine (name) or the .atr of an archive (asset_path + file: the .atr
         file or the name of its material), decoded and resolved as the draw uses it."""
-        import render_info
+        from core import render_info
         self._resource_source(name, asset_path, file)
         if asset_path is None:
             return self._engine_lookup(engine_id, lambda part: render_info.engine_atr(part, name))
@@ -2125,7 +2125,7 @@ class StudioController:
 
     def render_lut_get(self, engine_id=None, name=None, asset_path=None, file=None, values=True):
         """A lighting table of an engine (name) or of the render library of an archive (asset_path + file)."""
-        import render_info
+        from core import render_info
         self._resource_source(name, asset_path, file)
         if asset_path is None:
             return self._engine_lookup(engine_id, lambda part: render_info.engine_lut(part, name, values))
@@ -2137,14 +2137,14 @@ class StudioController:
 
     def render_gls_get(self, name, engine_id=None):
         """A shipped GLSL source of an engine: VTX000, FRG001, GEO000..."""
-        import render_info
+        from core import render_info
         return self._engine_lookup(engine_id, lambda part: render_info.gls(part, name))
 
     def render_vertex_program_get(self, engine_id=None, name=None, asset_path=None, shdc=None, program_index=0):
         """A vertex program: of an engine (name), or of an archive: a vertex shader binary (asset_path + shdc, the
         SHDnnn.shdc by file or index, and program_index) or a vertex program of its render library (asset_path +
         name: its binary and program are looked up)."""
-        import render_info
+        from core import render_info
         if asset_path is None:
             if name is None:
                 raise ControllerError("INVALID_ARGUMENT", "Give name, or asset_path with shdc or name.")
@@ -2204,7 +2204,7 @@ class StudioController:
         samplers, palette, lighting, LUTs, render state, shader options and the final vertex and fragment sources.
         compile: compile them in the context without a window as the renderer does (the vertex stage of an archive
         falls back on StudioRender's when it does not compile). lighting: as the player draws when None."""
-        import render_info
+        from core import render_info
         asset, part, found, engine_id = self._asset_mesh(path, mesh)
         lit = self.lighting if lighting is None else bool(lighting)
         try:
@@ -2464,7 +2464,7 @@ class StudioController:
         """The OpenGL context without a window of the renders (thumbnails, render_frame, export_mp4), made when first
         needed, on the owner thread."""
         if self._offscreen is None:
-            import offscreen as offscreen_module
+            from core import offscreen as offscreen_module
             self._offscreen = offscreen_module.Offscreen()
         return self._offscreen
 
@@ -2474,7 +2474,7 @@ class StudioController:
 
     def _render_view(self, frame, width, height, camera):
         """The View a frame is drawn from: "current" (as the player draws it), "game" or "free"."""
-        from player import FREE, GAME, copy_view
+        from core.player import FREE, GAME, copy_view
         if camera not in ("current", GAME, FREE):
             raise ControllerError("INVALID_ARGUMENT", f"The camera is current, game or free, not {camera!r}.")
         if camera == "current":
@@ -2661,7 +2661,7 @@ class StudioController:
         """The job writing to path the frames first to last drawn by draw(frame, offscreen) -> pixels (see
         export_mp4); extra: more items of its result. release: a job that does not wait releases the scene of the offscreen context at its end (a
         scene of its own, as an asset preview); a job that waits always does."""
-        from video import Mp4Writer
+        from core.video import Mp4Writer
         self.player.pause()
         count = last - first + 1
 
@@ -2689,7 +2689,7 @@ class StudioController:
             own = None
             try:
                 if not wait and not self._owner_loop:
-                    import offscreen as offscreen_module
+                    from core import offscreen as offscreen_module
                     own = offscreen_module.Offscreen()
                 writer = Mp4Writer(path, width, height, 30)
                 for frame in range(first, last + 1):
@@ -2751,7 +2751,7 @@ class StudioController:
         animation: path of an asset whose archives hold animations, played in place of the one bound to the asset;
         split: name of a split of the animations played, played alone (its frames from 0). Errors: ASSET_NOT_FOUND,
         NOTHING_TO_RENDER (images, scripts, texts, animations without meshes...), NOT_AN_ANIMATION, SPLIT_NOT_FOUND."""
-        import preview as preview_module
+        from core import preview as preview_module
         asset = self._get(path)
         if not preview_module.renderable(asset):
             raise ControllerError("NOTHING_TO_RENDER", f"{asset.name} has nothing to render on its own: only models "
@@ -2771,7 +2771,7 @@ class StudioController:
 
     def _preview_animations(self):
         """Paths of the assets an asset preview can play as its animation: the animation archives of the project."""
-        import preview as preview_module
+        from core import preview as preview_module
         return [asset.path for asset in self.project.walk() if asset.kind == assets_module.ANIMATION
                 and preview_module.animated_entries(self.project, asset)]
 
@@ -2803,7 +2803,7 @@ class StudioController:
         most meshes are drawn, "frame" on each frame drawn. The explicit values (degrees, scene units) apply after.
         follow: the target is the center of the object at each frame (by default when an animation of another archive
         moves it and no target is given, as the Follow box of the window)."""
-        from player import _vector, copy_view
+        from core.player import _vector, copy_view
         if framing not in ("clip", "frame"):
             raise ControllerError("INVALID_ARGUMENT", f"framing is clip or frame, not {framing!r}.")
         values = {name: number(value, name) for name, value in

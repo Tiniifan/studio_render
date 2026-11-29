@@ -1,6 +1,6 @@
 """The editing library: read and change the files of a Level-5 archive, without Qt and without Blender.
 
-A facade over studio_eleven's readers and writers (loaded by eleven.py). Each file is written by the writer the
+A facade over studio_eleven's readers and writers (loaded by core/eleven.py). Each file is written by the writer the
 addon uses at export, fed the way the addon feeds it from a Blender scene (operators/io/fileio_*.py), so the files
 are those an export would give. ArchiveEdit opens an archive as a transaction over a copy of its files; validate
 checks it before a commit; summary describes it in a few lines.

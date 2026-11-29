@@ -1,5 +1,5 @@
 """The timeline: its layers, splits and camera cuts."""
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation, resource
 
 

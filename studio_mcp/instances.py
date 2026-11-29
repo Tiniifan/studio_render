@@ -20,7 +20,7 @@ import time
 RETRIES = 40
 RETRY_DELAY = 0.05
 
-from version import VERSION
+from core.version import VERSION
 
 WINDOW = "window"
 SESSION = "session"

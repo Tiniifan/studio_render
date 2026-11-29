@@ -1,5 +1,5 @@
 """The jobs of long operations (engine installs, exports...)."""
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation
 
 

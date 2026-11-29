@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DECOMPILER = os.path.join(ROOT, "tools", "NutDecompiler", "NutDecompiler.exe")
 COMPILER = os.path.join(ROOT, "tools", "SquirrelCompiler", "SquirrelCompiler.exe")
 TIMEOUT = 60

@@ -6,7 +6,7 @@ import zlib
 
 import numpy as np
 
-import eleven
+from core import eleven
 from edit.common import EditError, hash_name
 
 # The skinning palette of the games holds 24 bones (MAX_MESH_BONES of the addon)

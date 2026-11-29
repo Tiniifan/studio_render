@@ -13,11 +13,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import eleven
-from model import Mesh, Model
+from core import eleven
+from core.model import Mesh, Model
 from conftest import require_engine
-from project import Project
-from scene import Entry, Scene
+from core.project import Project
+from core.scene import Entry, Scene
 
 EYES = "DefaultLib.cp_20"
 

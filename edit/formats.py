@@ -6,7 +6,7 @@ import struct
 
 import numpy as np
 
-import eleven
+from core import eleven
 from edit.common import EditError, export_compressions, hash_name, name_hash, patch_u32
 
 # Texture

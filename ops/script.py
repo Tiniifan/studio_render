@@ -1,5 +1,5 @@
 """The Squirrel scripts of the project and the success / failure of the technique they play."""
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation
 
 

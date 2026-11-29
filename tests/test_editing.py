@@ -6,12 +6,12 @@ import sys
 import pytest
 from PIL import Image
 
-import assets
-import images
-import model
-import squirrel
-from controller import ControllerError, LayersChange, StudioController
-from preferences import Preferences
+from core import assets
+from core import images
+from core import model
+from core import squirrel
+from core.controller import ControllerError, LayersChange, StudioController
+from core.preferences import Preferences
 
 
 def _png(width=40, height=20, color=(255, 0, 0, 255)):

@@ -1,6 +1,6 @@
 """The MCP server of the window (studio_mcp/window.py, Options > MCP server): the client configuration, the toasts of
 what agents change, the server started and stopped while the window runs, and where a built studio_render finds its
-files (app_paths.py)."""
+files (core/app_paths.py)."""
 import argparse
 import asyncio
 import json
@@ -15,10 +15,10 @@ import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-import app_paths
+from core import app_paths
 from conftest import ROOT
-from controller import StudioController
-from preferences import Preferences
+from core.controller import StudioController
+from core.preferences import Preferences
 from studio_mcp import instances
 from studio_mcp.dispatch import OwnerThread
 from studio_mcp.server import Activity
@@ -42,7 +42,7 @@ def _client(url, token):
 
 def test_client_config_stdio():
     command, args = stdio_command()
-    assert command == sys.executable and args == [os.path.join(ROOT, "cli.py"), "mcp"]
+    assert command == sys.executable and args == [os.path.join(ROOT, "console", "cli.py"), "mcp"]
     code = client_config("claude-code")["mcpServers"]["studio_render"]
     assert code == {"type": "stdio", "command": command, "args": args}
     for client in ("claude-desktop", "cursor"):
@@ -78,8 +78,8 @@ def test_app_paths_from_the_sources():
     assert not app_paths.frozen()
     assert app_paths.bundle_folder() == app_paths.app_folder() == ROOT
     assert app_paths.data_path("studio_mcp", "docs") == os.path.join(ROOT, "studio_mcp", "docs")
-    assert app_paths.cli_command() == [sys.executable, os.path.join(ROOT, "cli.py")]
-    assert app_paths.window_command() == [sys.executable, os.path.join(ROOT, "main.py")]
+    assert app_paths.cli_command() == [sys.executable, os.path.join(ROOT, "console", "cli.py")]
+    assert app_paths.window_command() == [sys.executable, os.path.join(ROOT, "gui", "main.py")]
 
 
 def test_app_paths_frozen(monkeypatch, tmp_path):
@@ -94,7 +94,7 @@ def test_app_paths_frozen(monkeypatch, tmp_path):
     assert app_paths.data_path("edit", "guide.md") == str(internal / "edit" / "guide.md")
     assert app_paths.cli_command() == [str(release / "studio_render_cli.exe")]
     assert app_paths.window_command() == [str(release / "studio_render.exe")]
-    import cli
+    from console import cli
     assert cli.cli_command() == [str(release / "studio_render_cli.exe")], "session start spawns the exe"
     # Without _MEIPASS (an older PyInstaller), the modules are in _internal next to the exe
     monkeypatch.delattr(sys, "_MEIPASS")
@@ -111,7 +111,7 @@ def test_shipped_data_resolves_through_app_paths(tmp_path):
     (internal / "edit").mkdir()
     (internal / "edit" / "guide.md").write_text("# shipped editing", encoding="utf-8")
     script = ("import json, sys; sys.frozen = True; sys._MEIPASS = sys.argv[1]\n"
-              "import ops.docs, edit.reference, preferences\n"
+              "import ops.docs, edit.reference\nfrom core import preferences\n"
               "print(json.dumps([ops.docs.FOLDER, ops.docs.topics()['guide'], edit.reference.GUIDE, "
               "preferences.FOLDER]))")
     process = subprocess.run([sys.executable, "-c", script, str(internal)], capture_output=True, text=True,
@@ -255,7 +255,7 @@ def window(tmp_path, monkeypatch):
     if QtWidgets.QApplication.instance() is None:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    import viewer
+    from gui import viewer
     monkeypatch.setattr(viewer, "Preferences", lambda: Preferences(str(tmp_path / "studio_render.ini")))
     monkeypatch.setattr(viewer.MainWindow, "_render_next_thumbnail", lambda self, force=False: None)
     window = viewer.MainWindow(argparse.Namespace(files=[], engine="IE4"))
@@ -349,7 +349,7 @@ def test_window_home_project_goes_through_the_controller(window, tmp_path, monke
     assert window.preferences.home_project == str(home) and window.preferences.home_enabled
     assert changed == ["home_project", "home_enabled"]
     # A missing .srp is refused as preferences.set refuses it (FILE_NOT_FOUND), with a warning
-    import viewer
+    from gui import viewer
     warnings = []
     monkeypatch.setattr(viewer.QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
     window.set_home_project(str(tmp_path / "missing.srp"))

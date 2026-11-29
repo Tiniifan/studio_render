@@ -6,9 +6,9 @@ from typing import Literal
 import pytest
 
 import ops
-from controller import ControllerError, StudioController
+from core.controller import ControllerError, StudioController
 from ops.registry import Operation, Registry, operation, parse_docstring, resource, type_name
-from preferences import Preferences
+from core.preferences import Preferences
 from studio_mcp.dispatch import OwnerThread
 
 

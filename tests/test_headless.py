@@ -18,10 +18,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import headless
-from version import VERSION
+from console import headless
+from core.version import VERSION
 
-CLI = [sys.executable, os.path.join(ROOT, "cli.py")]
+CLI = [sys.executable, os.path.join(ROOT, "console", "cli.py")]
 
 
 def _hash(path):

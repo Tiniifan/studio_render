@@ -1,4 +1,4 @@
-"""Renders of a technique without a window: studio_render_cli headless (python cli.py headless ...).
+"""Renders of a technique without a window: studio_render_cli headless (python console/cli.py headless ...).
 
     headless --capabilities
     headless frames <project.srp> --frames-dir <folder> (--count N [--seed S] | --frames 0,12,40)
@@ -112,7 +112,7 @@ def build_parser(prog="studio_render_cli headless"):
 
 
 def capabilities():
-    from version import VERSION
+    from core.version import VERSION
     return {"headless": FORMAT_VERSION, "operations": list(OPERATIONS), "version": VERSION}
 
 
@@ -164,7 +164,7 @@ def json_stdout():
 @contextlib.contextmanager
 def _refusals():
     """A ControllerError of the controller becomes the HeadlessError of the same code."""
-    from controller import ControllerError
+    from core.controller import ControllerError
     try:
         yield
     except ControllerError as error:
@@ -176,8 +176,8 @@ class Studio:
     in an OpenGL context of its own, always with the game cameras."""
 
     def __init__(self, path):
-        from controller import StudioController
-        from preferences import Preferences
+        from core.controller import StudioController
+        from core.preferences import Preferences
 
         if not os.path.isfile(path):
             raise HeadlessError("FILE_NOT_FOUND", f"{path} does not exist.")
@@ -202,14 +202,14 @@ class Studio:
 
     def render(self, frame, width, height):
         """(height, width, 3) uint8 pixels of a frame, top row first, drawn with the game camera."""
-        from player import GAME
+        from core.player import GAME
         with _refusals():
             return self.controller.render_pixels(frame, width, height, camera=GAME)
 
     def export_mp4(self, path, progress=None):
         """Writes every frame to an H.264 .mp4 at 30 fps (replaced when it exists); progress(done, total) after each
         frame. A failed export leaves no file."""
-        from player import GAME
+        from core.player import GAME
 
         def job_progress(job):
             if progress is not None:

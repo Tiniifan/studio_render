@@ -6,7 +6,7 @@ import struct
 
 import numpy as np
 
-import eleven
+from core import eleven
 from edit import formats
 from edit.common import EditError, compression, compression_method, hash_name, name_hash
 from edit.mesh import Mesh, decode_mesh, encode_mesh

@@ -31,7 +31,7 @@ import os
 
 import numpy as np
 
-import animation
+from core import animation
 
 from .common import EPSILON, Names, file_name, object_name, write_png
 

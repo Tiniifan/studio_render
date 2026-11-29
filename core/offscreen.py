@@ -6,9 +6,9 @@ import moderngl
 import numpy as np
 from PIL import Image
 
-from overlays import OverlayRenderer
-from renderer import Renderer
-from scene import Entry, Scene, View
+from core.overlays import OverlayRenderer
+from core.renderer import Renderer
+from core.scene import Entry, Scene, View
 
 THUMBNAIL_SIZE = (250, 150)
 THUMBNAIL_BACKGROUND = (0x1c / 255.0, 0x1c / 255.0, 0x1c / 255.0)
@@ -39,7 +39,7 @@ class Offscreen:
                samples=None):
         """(height, width, 3) uint8 image, top row first; the layers (pictures of the timeline) are drawn over it.
 
-        samples: of the multisampling, up to 4 by default; 0 draws without it (as main.py --screenshot)."""
+        samples: of the multisampling, up to 4 by default; 0 draws without it (as gui/main.py --screenshot)."""
         with self.ctx:
             samples = min(4, self.ctx.max_samples) if samples is None else int(samples)
             msaa, plain = self._target(width, height, samples)

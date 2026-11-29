@@ -1,4 +1,4 @@
-"""The project model (project.py): assets, custom objects, bindings, layers, texts, saving and loading a .srp."""
+"""The project model (core/project.py): assets, custom objects, bindings, layers, texts, saving and loading a .srp."""
 import io
 import os
 
@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 from PIL import Image
 
-import assets
-import images
+from core import assets
+from core import images
 from conftest import require_engine
-from project import DEFAULT_LAYER_DURATION, Project, ProjectError
+from core.project import DEFAULT_LAYER_DURATION, Project, ProjectError
 
 
 def _png(width=40, height=20, color=(255, 0, 0, 255)):

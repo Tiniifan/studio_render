@@ -11,7 +11,7 @@ import zlib
 
 import numpy as np
 
-import animation
+from core import animation
 
 from .common import object_name
 

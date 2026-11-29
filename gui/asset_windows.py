@@ -4,9 +4,9 @@ import re
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-import assets as assets_module
-import squirrel
-from preview import renderable
+from core import assets as assets_module
+from core import squirrel
+from core.preview import renderable
 
 FPS = 30
 
@@ -18,7 +18,7 @@ class RenderView(QtWidgets.QWidget):
 
     def __init__(self, player):
         super().__init__()
-        from scene import View
+        from core.scene import View
         self.player = player
         self.view = View()
         self.outlines = True
@@ -89,7 +89,7 @@ class AssetPlayer(QtWidgets.QDialog):
 
     def __init__(self, window, asset):
         super().__init__(window)
-        import viewer
+        from gui import viewer
         self.setWindowTitle(f"{asset.name} - studio_render")
         self.resize(960, 680)
         self.asset = asset
@@ -313,7 +313,7 @@ class ScriptEditor(QtWidgets.QDialog):
 
     def __init__(self, window, asset):
         super().__init__(window)
-        import viewer
+        from gui import viewer
         self.window_ = window
         self.asset = asset
         self.setWindowTitle(f"{asset.name} - studio_render")
@@ -378,7 +378,7 @@ class ScriptEditor(QtWidgets.QDialog):
         self.setWindowTitle(f"{self.asset.name}{'*' if modified else ''} - studio_render")
 
     def _show_error(self, error):
-        import viewer
+        from gui import viewer
         self.status.setStyleSheet(f"color: {viewer.DANGER if error else viewer.MUTED};")
         self.status.setText(error or "")
 
@@ -387,7 +387,7 @@ class ScriptEditor(QtWidgets.QDialog):
         if self.compiled:
             super().accept()
             return
-        from controller import ControllerError
+        from core.controller import ControllerError
         try:
             result = self.window_.controller.script_set_source(self.asset.path, self.editor.toPlainText())
         except ControllerError as error:

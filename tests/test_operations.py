@@ -12,14 +12,14 @@ import time
 import pytest
 from PIL import Image
 
-import eleven
-import model
+from core import eleven
+from core import model
 import ops
-import squirrel
+from core import squirrel
 from conftest import require_engine
-from controller import ControllerError, StudioController
-from player import MonotonicClock
-from preferences import Preferences
+from core.controller import ControllerError, StudioController
+from core.player import MonotonicClock
+from core.preferences import Preferences
 from studio_mcp.dispatch import OwnerThread
 
 CALLED = set()

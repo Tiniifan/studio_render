@@ -43,7 +43,7 @@ import typing
 
 import pydantic
 
-from controller import ControllerError
+from core.controller import ControllerError
 
 
 class Image:

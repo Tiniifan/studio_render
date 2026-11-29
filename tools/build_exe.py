@@ -2,16 +2,16 @@
 
 Writes out/<version>/studio_render/ and out/<version>/studio_render.zip (that folder, zipped). The folder holds two
 executables that share their modules (_internal): studio_render.exe, the window, and studio_render_cli.exe, the
-console (cli.py: commands, sessions, and the MCP server on stdio for AI agents, "studio_render_cli.exe mcp"). The
-version is the one of version.py; a build of the same version is replaced.
+console (console/cli.py: commands, sessions, and the MCP server on stdio for AI agents, "studio_render_cli.exe mcp"). The
+version is the one of core/version.py; a build of the same version is replaced.
 
 The build is a folder, not a single exe: a single exe unpacks itself in a temporary folder at every start, the engines
 installed from the window and studio_render.ini would be lost. What the application reads from disk is copied next to
 its modules (_internal): studio_eleven/ (with the zips of the engines, not their unpacked folders nor the default
 games), icons/, fonts/, tools/, and the documents the operations serve to agents (studio_mcp/docs/, edit/guide.md).
-app_paths.py finds them there.
+core/app_paths.py finds them there.
 
-One spec, two Analysis (main.py, cli.py), two EXE and one COLLECT: the files both need are written once.
+One spec, two Analysis (gui/main.py, console/cli.py), two EXE and one COLLECT: the files both need are written once.
 """
 import argparse
 import os
@@ -23,12 +23,12 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from version import VERSION  # noqa: E402
+from core.version import VERSION  # noqa: E402
 
 NAME = "studio_render"
 CLI_NAME = "studio_render_cli"
 OUT = os.path.join(ROOT, "out")
-# Loaded from files at run time (eleven.py imports studio_eleven by path): PyInstaller cannot see what they import
+# Loaded from files at run time (core/eleven.py imports studio_eleven by path): PyInstaller cannot see what they import
 STUDIO_ELEVEN_IMPORTS = ("bisect", "collections", "enum", "functools", "hashlib", "heapq", "json", "operator",
                          "platform", "random", "shutil", "struct", "tempfile", "warnings", "weakref", "zipfile", "zlib")
 # The MCP server (mcp SDK) and the console's client: some of their modules are imported by name (uvicorn's loops and
@@ -48,7 +48,7 @@ DATA_FILES = (os.path.join("edit", "guide.md"),)
 # Not shipped: what the installer unpacks and the caches
 SKIPPED = ("__pycache__", "installed.json")
 # Never imported by studio_render, but PyInstaller follows the optional imports of numpy, PIL, imageio... of the Python
-# that builds: without them the zip is about 3 times bigger. imageio is only the .mp4 fallback off Windows (video.py), on
+# that builds: without them the zip is about 3 times bigger. imageio is only the .mp4 fallback off Windows (core/video.py), on
 # Windows the export uses Media Foundation: the 100 MB ffmpeg of imageio-ffmpeg is not shipped.
 EXCLUDED_MODULES = ("imageio", "imageio_ffmpeg", "cv2", "av", "matplotlib", "tkinter", "_tkinter", "lxml", "yaml",
                     "scipy", "pandas", "IPython", "jedi", "contourpy", "kiwisolver", "dateutil", "certifi",
@@ -95,8 +95,8 @@ def analysis(script):
     return Analysis([script], pathex=[root], hiddenimports=hidden, excludes=excludes, noarchive=False)
 
 
-window = analysis(root + "/main.py")
-console = analysis(root + "/cli.py")
+window = analysis(root + "/gui/main.py")
+console = analysis(root + "/console/cli.py")
 
 
 def executable(a, name, console_mode):

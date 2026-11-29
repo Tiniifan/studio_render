@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from controller import ControllerError, StudioController
+from core.controller import ControllerError, StudioController
 from ops.asset import decode
 from ops.registry import Image, operation
 

@@ -1,8 +1,8 @@
-"""The engines (eleven.py): ids, states, composite engines."""
+"""The engines (core/eleven.py): ids, states, composite engines."""
 import pytest
 
-import eleven
-import model
+from core import eleven
+from core import model
 from conftest import require_engine
 
 STATES = ("ready", "not installed", "missing")

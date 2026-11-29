@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import Image, operation
 
 Size = Annotated[int, Field(ge=1, le=4096)]

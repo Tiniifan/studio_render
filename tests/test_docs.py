@@ -11,13 +11,13 @@ import re
 import numpy as np
 import pytest
 
-import cli
+from console import cli
 import edit
-import eleven
+from core import eleven
 import ops
-from controller import StudioController
+from core.controller import StudioController
 from ops import docs
-from preferences import Preferences
+from core.preferences import Preferences
 from test_mcp_server import _client, http_server  # noqa: F401 (the fixture is used by test_format_docs_through_mcp)
 from test_no_personal_paths import personal_paths
 

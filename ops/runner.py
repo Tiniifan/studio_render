@@ -11,7 +11,7 @@ import traceback
 
 import pydantic
 
-from controller import CANCELLED, FAILED, ControllerError
+from core.controller import CANCELLED, FAILED, ControllerError
 from ops.registry import Pending
 
 POLL = 0.1      # seconds between two looks at a running job

@@ -2,12 +2,12 @@
 
 Built, the release folder holds studio_render.exe (the window) and studio_render_cli.exe (the console) side by side;
 their modules and the data they read (studio_mcp/docs, edit/guide.md, studio_eleven, icons...) are in _internal,
-which PyInstaller gives as sys._MEIPASS. From the sources, all of it is the folder of this file.
+which PyInstaller gives as sys._MEIPASS. From the sources, all of it is the root of the repository (the parent of core/).
 """
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WINDOW_EXE = "studio_render.exe"
 CLI_EXE = "studio_render_cli.exe"
 
@@ -37,14 +37,14 @@ def data_path(*parts):
 
 def cli_command():
     """The command that runs the console: studio_render_cli.exe once built (next to the window's exe, whichever of
-    the two asks), python cli.py otherwise."""
+    the two asks), python console/cli.py otherwise."""
     if frozen():
         return [os.path.join(app_folder(), CLI_EXE)]
-    return [sys.executable, os.path.join(ROOT, "cli.py")]
+    return [sys.executable, os.path.join(ROOT, "console", "cli.py")]
 
 
 def window_command():
-    """The command that starts the window: studio_render.exe once built, python main.py otherwise."""
+    """The command that starts the window: studio_render.exe once built, python gui/main.py otherwise."""
     if frozen():
         return [os.path.join(app_folder(), WINDOW_EXE)]
-    return [sys.executable, os.path.join(ROOT, "main.py")]
+    return [sys.executable, os.path.join(ROOT, "gui", "main.py")]

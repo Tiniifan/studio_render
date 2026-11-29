@@ -5,7 +5,7 @@ import math
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-import images
+from core import images
 
 ACCENT = "#4cc2ff"
 BG = "#1c1c1c"

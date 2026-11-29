@@ -2,9 +2,9 @@
 
 build_server(controller, submit) makes the server (the low level Server of the mcp SDK); every call runs on the
 owner thread of the controller through submit (ops/runner.py). Two transports:
-* run_stdio(server): stdin/stdout, the server without a window (main.py --mcp-headless);
-* HttpServer: streamable HTTP on 127.0.0.1 in a thread of its own, for the window (main.py --mcp) and the console
-  sessions (cli.py session start). A client sends the token in "Authorization: Bearer <token>"; a request from a web
+* run_stdio(server): stdin/stdout, the server without a window (gui/main.py --mcp-headless);
+* HttpServer: streamable HTTP on 127.0.0.1 in a thread of its own, for the window (gui/main.py --mcp) and the console
+  sessions (console/cli.py session start). A client sends the token in "Authorization: Bearer <token>"; a request from a web
   page of another origin is refused. The url and the token are written to the instance file of the process
   (instances.py) for the console and the clients.
 
@@ -28,7 +28,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
 
 import ops
-from version import VERSION
+from core.version import VERSION
 
 NAME = "studio_render"
 HOST = "127.0.0.1"

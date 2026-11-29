@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation, resource
 
 Mode = Literal["game", "free"]

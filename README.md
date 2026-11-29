@@ -21,10 +21,17 @@ To use a different copy of studio_eleven (e.g. the addon installed in Blender), 
 
 Python 3.10 or newer, OpenGL 3.3 graphics card.
 
-```bash
+```powershell
 pip install -r requirements.txt
-python main.py
+.\studio_render.bat
 ```
+
+`studio_render.bat` starts the window (the same as `python gui\main.py`); files dropped on it are opened. The
+release (`studio_render.zip`) needs no Python: `studio_render.exe` is the window, `studio_render_cli.exe` the console.
+
+The sources are sorted in folders: `core/` (projects, archives, scenes, rendering, the controller, without Qt),
+`gui/` (the window), `console/` (the console and its headless renders), `ops/` (the operations shared by the console
+and MCP), `studio_mcp/` (the MCP server), `edit/` (archive editing), `export/` (`.dae`, `.fbx`, `.obj`, `.png`).
 
 On first launch, a window asks you to choose a default engine (the rendering data for a specific game).
 It is installed automatically and stored in `studio_render.ini`. Subsequent launches create projects in
@@ -153,20 +160,33 @@ You can pass files (or a `.srp`) on the command line. `--object NAME=A,B,C` crea
 `--animate TARGET=ANIMATION` gives it its animation:
 
 ```bash
-python main.py mv01b01.xc bal00.xc cp0008a.xc uaa0219.xc ssa0219.xc whs0001.pck --object cp0008=cp0008a.xc,uaa0219.xc,ssa0219.xc --animate cp0008=whs0001_aa1.xc --animate bal00.xc=whs0001_bl1.xc
+studio_render.bat mv01b01.xc bal00.xc cp0008a.xc uaa0219.xc ssa0219.xc whs0001.pck --object cp0008=cp0008a.xc,uaa0219.xc,ssa0219.xc --animate cp0008=whs0001_aa1.xc --animate bal00.xc=whs0001_bl1.xc
 ```
 
 Headless screenshot (for tests):
 
 ```bash
-python main.py cp0008a.xc uaa0219.xc ssa0114.xc --screenshot cp0008.png --size 500x700 --yaw 20
+studio_render.bat cp0008a.xc uaa0219.xc ssa0114.xc --screenshot cp0008.png --size 500x700 --yaw 20
 ```
 
-## Using studio_render with an AI agent
+## The console and AI agents
 
-AI agents (Claude Code, Claude Desktop, Cursor and other MCP clients) can drive studio_render: open projects, import
-archives, lay out the timeline, edit archives, render frames to check their work and export. Everything the window
-does is an operation, the same for agents and for the console.
+Everything the window does is an operation (`ops/`), reachable two other ways:
+
+* **the console** (`studio_render_cli.exe`, or `python console\cli.py` from the sources): each operation is a shell
+  command, for scripts and batch work;
+* **MCP**: AI agents (Claude Code, Claude Desktop, Cursor and other MCP clients) call the same operations as tools:
+  open projects, import archives, lay out the timeline, edit archives, render frames to check their work and export.
+
+Quick start with Claude Code:
+
+```powershell
+claude mcp add studio_render -- C:\path\to\studio_render\studio_render_cli.exe mcp
+```
+
+then ask it, for example, "open whs0001.pck in the HissatsuScene template and show me frame 40". With the window open
+and *Options > MCP server > Serve this window to AI agents* checked, the agent works in that window and you see each
+change; otherwise it works without a window.
 
 ### MCP
 
@@ -181,7 +201,7 @@ does is an operation, the same for agents and for the console.
   claude mcp add studio_render -- path\to\studio_render_cli.exe mcp
   ```
 
-  From the sources, the command is `python cli.py mcp`.
+  From the sources, the command is `python C:\path\to\studio_render\console\cli.py mcp`.
 
 *Options > MCP server* also has a **Copy client configuration** button: the JSON for Claude Code, Claude Desktop
 or Cursor, with either the stdio command (its path is the one of your installation) or the URL and token of this
@@ -189,7 +209,7 @@ window (valid while the window runs). The dialog lists the clients connected.
 
 ### The console
 
-`studio_render_cli.exe` (`python cli.py` from the sources) runs every operation as a command:
+`studio_render_cli.exe` (`python console\cli.py` from the sources) runs every operation as a command:
 
 ```powershell
 studio_render_cli help
@@ -218,7 +238,7 @@ studio_render_cli --attach mesh rename b000002.xc --mesh ball_copy --name ball_r
 
 ### Renders of a technique without a window
 
-`studio_render_cli.exe headless` (`python cli.py headless` from the sources) opens a project, typically the
+`studio_render_cli.exe headless` (`python console\cli.py headless` from the sources) opens a project, typically the
 HissatsuScene template, imports the `.pck` and the `.nut` (or `.nutb`) of a technique with the rules of the template
 and its automatic binding, and draws it with the game cameras. The project is never saved, no window opens, and no
 engine is installed: a missing engine is an error.

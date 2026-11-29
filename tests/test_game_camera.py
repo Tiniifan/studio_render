@@ -3,7 +3,7 @@ at 6400 to 8000 is not shown in the game); the other engines keep 10000, the fre
 import numpy as np
 
 from conftest import require_engine
-from scene import Scene, View, game_camera_far
+from core.scene import Scene, View, game_camera_far
 
 
 def _clip_depth(view, depth):

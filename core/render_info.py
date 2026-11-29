@@ -10,9 +10,9 @@ archive bytes.
 import os
 import zlib
 
-import eleven
-import renderer
-import scene as scene_module
+from core import eleven
+from core import renderer
+from core import scene as scene_module
 
 LUT_SAMPLE_POINTS = (-1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0)
 

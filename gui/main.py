@@ -3,6 +3,11 @@ import math
 import os
 import sys
 
+# Run as a script (studio_render.bat, python gui/main.py): the packages (core, gui, ops...) are at the root
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
 
 def _console_log():
     """The built studio_render.exe has no console (sys.stdout and sys.stderr are None): what it prints, its Python
@@ -23,8 +28,8 @@ def parse_size(text):
 
 
 def build_scene(args):
-    import eleven
-    from project import Project, ProjectError, apply_command_line
+    from core import eleven
+    from core.project import Project, ProjectError, apply_command_line
 
     project = Project(args.engine or "IE4")
     project.scene.install_missing = True
@@ -46,10 +51,10 @@ def screenshot(args):
     import numpy as np
     from PIL import Image
 
-    from renderer import Renderer
-    from scene import View
+    from core.renderer import Renderer
+    from core.scene import View
 
-    import eleven
+    from core import eleven
     try:
         scene = build_scene(args)
     except eleven.EngineUnavailable as error:
@@ -86,7 +91,7 @@ def screenshot(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="main.py", description="Standalone OpenGL viewer of Level-5 3DS files.")
+    parser = argparse.ArgumentParser(prog="studio_render", description="Standalone OpenGL viewer of Level-5 3DS files.")
     parser.add_argument("files", nargs="*", help="archives to open (.xc .xv .xk .pck), 'path@ENGINE' forces the engine of a file")
     parser.add_argument("--engine", help="game engine of the render data (IE4, IE5, IE6, IE4+IE5, YW1, ...); IE4 by default "
                         "on the command line, the preferred engine (Options > Default engine) in the window")
@@ -104,11 +109,11 @@ def main(argv=None):
     parser.add_argument("--no-outlines", action="store_true")
     parser.add_argument("--mcp", action="store_true",
                         help="serve the window to AI agents: MCP server on streamable HTTP at 127.0.0.1 (connection "
-                             "and token in %%LOCALAPPDATA%%/studio_render/instances/<pid>.json, see cli.py)")
+                             "and token in %%LOCALAPPDATA%%/studio_render/instances/<pid>.json, see console/cli.py)")
     parser.add_argument("--mcp-port", type=int, metavar="PORT", help="port of the MCP server; by default 8765, or "
                         "another free port when 8765 is taken")
     parser.add_argument("--mcp-headless", action="store_true",
-                        help="MCP server on stdin/stdout without a window (the same as cli.py mcp "
+                        help="MCP server on stdin/stdout without a window (the same as console/cli.py mcp "
                         "--headless)")
     args = parser.parse_args(argv)
 
@@ -120,7 +125,7 @@ def main(argv=None):
         return run_headless(args.engine)
     args.mcp = args.mcp or args.mcp_port is not None
 
-    from viewer import run
+    from gui.viewer import run
     return run(args)
 
 

@@ -14,10 +14,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import eleven
-from model import Texture
-from renderer import GpuMesh, Renderer
-from scene import Scene
+from core import eleven
+from core.model import Texture
+from core.renderer import GpuMesh, Renderer
+from core.scene import Scene
 
 AURA = "effect._310_inbody_aura_a3"
 

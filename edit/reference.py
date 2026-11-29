@@ -2,7 +2,7 @@
 library, generated from its docstrings when it is read (it never goes stale)."""
 import inspect
 
-import app_paths
+from core import app_paths
 import edit
 from edit import formats
 

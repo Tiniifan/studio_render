@@ -1,7 +1,7 @@
 # Contributing to studio_render: every feature reaches agents
 
 studio_render is used three ways: by a person in the window, by an AI agent through MCP (the window over HTTP, or a
-process without a window over stdio), and from a shell with the console (`cli.py`, `studio_render_cli.exe` once
+process without a window over stdio), and from a shell with the console (`console/cli.py`, `studio_render_cli.exe` once
 built). All three run **the same code**: a feature that only exists in the window is a bug. This document is the
 procedure that keeps them together; `tests/test_mcp_coverage.py` checks it and points here when it fails.
 
@@ -9,11 +9,11 @@ procedure that keeps them together; `tests/test_mcp_coverage.py` checks it and p
 
 | Part | Where | Role |
 |---|---|---|
-| Controller | `controller.py` (`StudioController`), `player.py` (`PlayerState`, `CameraState`), `render_info.py` | All the logic of the app, **without Qt**: project, assets, engines, layers, texts, custom objects, scripts, archive editing, renders, exports, jobs. Refusals are `ControllerError(code, message, **details)`; changes are announced on signals (`assets_changed`, `layers_changed`, `frame_changed`...). |
-| Window | `viewer.py` (`MainWindow`), `asset_windows.py`, `text_dialog.py` | Widgets, dialogs and gestures. It asks the user, calls the controller and redraws when the controller's signals say so. |
+| Controller | `core/controller.py` (`StudioController`), `core/player.py` (`PlayerState`, `CameraState`), `core/render_info.py` | All the logic of the app, **without Qt**: project, assets, engines, layers, texts, custom objects, scripts, archive editing, renders, exports, jobs. Refusals are `ControllerError(code, message, **details)`; changes are announced on signals (`assets_changed`, `layers_changed`, `frame_changed`...). |
+| Window | `gui/viewer.py` (`MainWindow`), `gui/asset_windows.py`, `gui/text_dialog.py` | Widgets, dialogs and gestures. It asks the user, calls the controller and redraws when the controller's signals say so. |
 | Operations | `ops/<domain>.py`, `ops/registry.py`, `ops/runner.py` | One function per operation (`@operation("domain.verb")`), typed parameters and an AI-oriented docstring. Also `@resource` (read-only state at a URI) and `@prompt` (recipes). The single source of the MCP tools and of the console commands. |
 | MCP server | `studio_mcp/server.py`, `studio_mcp/__init__.py`, `studio_mcp/window.py`, `studio_mcp/qt.py`, `studio_mcp/dispatch.py` | Turns the registry into MCP tools, resources and prompts; every call runs on the owner thread of the controller (the Qt thread in the window). `window.py`: the window's server started / stopped live (Options > MCP server), its clients, the toasts of agent changes, the client configuration. |
-| Console | `cli.py`, `studio_mcp/instances.py`, `app_paths.py` | Turns the registry into `domain verb --param` commands; targets (`--project`, `--session`, `--attach`), sessions, `--json`, exit codes. |
+| Console | `console/cli.py`, `studio_mcp/instances.py`, `core/app_paths.py` | Turns the registry into `domain verb --param` commands; targets (`--project`, `--session`, `--attach`), sessions, `--json`, exit codes. |
 | Editing library | `edit/` | Qt-free decode / save of the Level-5 formats on a copy of an archive (`ArchiveEdit`), `validate`, `summary`; used by `archive.edit` and the typed editing operations. |
 | Export | `export/` | Asset export per format (native, `.obj`, `.dae`, `.fbx`, `.png`...), called through the controller. |
 | Docs for agents | `studio_mcp/docs/*.md`, `studio_mcp/docs/formats/*.md`, `edit/guide.md` | Served by `docs.list` / `docs.read`; `operations` and `editing` are generated from docstrings. |
@@ -31,7 +31,7 @@ controller method, so that an operation can call the same method.
 Copy this list into your task plan and tick every item (write "n/a" with a reason when one does not apply).
 
 1. **Controller first.** The logic goes in `StudioController` (or a Qt-free service it calls: `edit/`, `export/`,
-   `render_info.py`, `player.py`). No widget, no dialog, no `QtWidgets` import. What the user chooses in a dialog is
+   `core/render_info.py`, `core/player.py`). No widget, no dialog, no `QtWidgets` import. What the user chooses in a dialog is
    a **parameter**; a refusal is a `ControllerError` with a stable `code` (UPPER_SNAKE) and `details` that say how to
    go on. A long task runs as a controller job (`self.jobs.run(...)`) and returns `job.to_json()`.
 2. **The UI calls it.** The window calls that method and refreshes from the controller's signals (not from the
@@ -43,7 +43,7 @@ Copy this list into your task plan and tick every item (write "n/a" with a reaso
    Flags: `mutates=True` when it changes anything, `long=True` (with `wait: bool = True` and `timeout`) when it
    returns a job, `standalone=True` when it does not need a project. The MCP tool (`domain_verb`) and the console
    command (`domain verb`) are generated: check both:
-   * `python cli.py <domain> <verb> --help`, and a real call with `--json` (look at the exit code);
+   * `python console/cli.py <domain> <verb> --help`, and a real call with `--json` (look at the exit code);
    * an MCP client: MCP Inspector, or `tests/test_mcp_server.py`-style calls.
 4. **Readable state.** If the feature adds state a user can see, expose it in the right resource / getter
    (`studio-render://project`, `://assets`, `://timeline`, `://player`, `://camera`, `://engines`; `project.info`,
@@ -107,20 +107,20 @@ python -m pytest
 python -m pytest tests/test_mcp_coverage.py
 
 # The MCP server without a window, on stdin/stdout (what an MCP client launches)
-python main.py --mcp-headless
-python cli.py mcp --headless
+python gui/main.py --mcp-headless
+python console/cli.py mcp --headless
 
 # The window with its MCP server (HTTP on 127.0.0.1, the token in the instance file); the console attaches to it
-python main.py --mcp
-python cli.py --attach project info
+python gui/main.py --mcp
+python console/cli.py --attach project info
 
 # A console session: a process without a window that keeps a project in memory
-python cli.py session start --project path/to/a.srp --name demo
-python cli.py --session demo player seek --frame 30 --json
-python cli.py --session demo render frame --out frame.png
-python cli.py session stop demo
-python cli.py help --json
+python console/cli.py session start --project path/to/a.srp --name demo
+python console/cli.py --session demo player seek --frame 30 --json
+python console/cli.py --session demo render frame --out frame.png
+python console/cli.py session stop demo
+python console/cli.py help --json
 
 # MCP Inspector (Node.js) on the server without a window
-npx @modelcontextprotocol/inspector python main.py --mcp-headless
+npx @modelcontextprotocol/inspector python gui/main.py --mcp-headless
 ```

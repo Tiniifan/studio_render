@@ -1,7 +1,7 @@
 """The settings of studio_render (studio_render.ini), shared by every window and session of this installation."""
 from typing import Literal
 
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation
 
 PreferenceKey = Literal["engine", "home_project", "home_enabled", "squirrel", "screenshot", "allow_scripts",

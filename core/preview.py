@@ -10,8 +10,8 @@ import math
 
 import numpy as np
 
-import assets as assets_module
-from scene import Entry, Scene, View
+from core import assets as assets_module
+from core.scene import Entry, Scene, View
 
 FRAMING_PITCH = 8.0     # degrees above the object of the framed view (as the thumbnails)
 BUSIEST_SAMPLES = 24    # frames looked at to find the one where the most meshes are drawn

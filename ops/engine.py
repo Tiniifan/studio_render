@@ -1,5 +1,5 @@
 """Operations on the game engines (the render data of each game: combiners, LUTs, shaders...)."""
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import job_result, operation, resource
 
 

@@ -1,6 +1,6 @@
 """A Level-5 archive (.xc / .xv / .pck) turned into plain data the renderer draws.
 
-Every file is read by studio_eleven's readers (eleven.py): XPCK, RES.bin, XMPR, MBN, IMGC, ATR, MTR, XCSL, TXP, CMB,
+Every file is read by studio_eleven's readers (core/eleven.py): XPCK, RES.bin, XMPR, MBN, IMGC, ATR, MTR, XCSL, TXP, CMB,
 the animations and the cameras. This module only links what they return: meshes to materials, materials to textures,
 render states and lighting, nodes to their parents.
 """
@@ -14,7 +14,7 @@ import zlib
 
 import numpy as np
 
-import eleven
+from core import eleven
 
 ARCHIVE_MAGICS = (b"XPCK", b"XFSP")
 

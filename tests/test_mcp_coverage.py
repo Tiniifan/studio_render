@@ -27,14 +27,14 @@ try:
 except ImportError:     # Python 3.10
     import tomli as tomllib
 
-import cli
+from console import cli
 import edit
 import ops
 from conftest import ROOT
-from controller import ControllerError, StudioController
+from core.controller import ControllerError, StudioController
 from ops import docs
-from player import CameraState, PlayerState
-from preferences import Preferences
+from core.player import CameraState, PlayerState
+from core.preferences import Preferences
 
 MATRIX = os.path.join(ROOT, "studio_mcp", "coverage.toml")
 HINT = ("\nEvery feature needs its MCP / console support: follow the checklist of studio_mcp/CONTRIBUTING.md "
@@ -249,9 +249,9 @@ def _control_key(widget):
 
 
 def _widget_classes():
-    import asset_windows
-    import text_dialog
-    import viewer
+    from gui import asset_windows
+    from gui import text_dialog
+    from gui import viewer
     from PySide6 import QtWidgets
     for module in (viewer, asset_windows, text_dialog):
         for cls in vars(module).values():
@@ -261,7 +261,7 @@ def _widget_classes():
 
 def _import_archives(controller, fixtures):
     """The fixture archives that are configured and exist, imported (none when their engine is not available)."""
-    import eleven
+    from core import eleven
     paths = {}
     for key in ("model", "animation", "camera", "package"):
         value = fixtures.files.get(key)
@@ -285,9 +285,9 @@ def window_actions(tmp_path_factory, fixtures):
     if QtWidgets.QApplication.instance() is None:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    import assets as assets_module
-    import model
-    import viewer
+    from core import assets as assets_module
+    from core import model
+    from gui import viewer
     folder = tmp_path_factory.mktemp("window")
     found = {section: {} for section in WINDOW_SECTIONS}
     menus = []

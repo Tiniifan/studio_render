@@ -70,7 +70,7 @@ def fixtures():
 
 def require_engine(engine_id):
     """Installs a bundled engine that is not installed yet (as the command line does); skips when its zip is missing."""
-    import eleven
+    from core import eleven
     state = eleven.engine_state(engine_id)
     if state == "missing":
         pytest.skip(f"engine {engine_id} is missing: its zip is not in studio_eleven/rendering/games")
@@ -88,7 +88,7 @@ def engine(fixtures):
 @pytest.fixture(scope="session", autouse=True)
 def model_cache(tmp_path_factory):
     """The archives read by the tests are cached in a temporary folder, not in the cache of the user."""
-    import model
+    from core import model
     folder = str(tmp_path_factory.mktemp("model_cache"))
     original = model.cache_directory
     model.cache_directory = lambda: folder

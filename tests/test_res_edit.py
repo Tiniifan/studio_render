@@ -12,12 +12,12 @@ import pytest
 from PIL import Image
 
 import edit
-import eleven
-import model
+from core import eleven
+from core import model
 import ops
-from controller import ControllerError, StudioController
+from core.controller import ControllerError, StudioController
 from edit.res import Res
-from preferences import Preferences
+from core.preferences import Preferences
 
 ARCHIVES = ("model", "effect", "effect_large", "animation", "package", "package_alt", "package_v2")
 

@@ -3,7 +3,7 @@ import contextlib
 import struct
 import zlib
 
-import eleven
+from core import eleven
 
 # The compression choices of the addon's preferences (operators/panels/settings.py, COMPRESSION_ENUM_TO_INT): BEST
 # compresses each block with every Level-5 method and keeps the smallest

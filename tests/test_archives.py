@@ -3,9 +3,9 @@ import os
 
 import pytest
 
-import assets
-import eleven
-import model
+from core import assets
+from core import eleven
+from core import model
 
 ARCHIVES = ("model", "effect", "effect_large", "animation", "camera", "package", "package_alt")
 

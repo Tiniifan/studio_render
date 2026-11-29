@@ -19,8 +19,8 @@ expect).
 """
 import os
 
-import assets
-import images
+from core import assets
+from core import images
 
 from . import dae, fbx, obj, png
 from .common import (FORMAT_NAMES, MODEL_FORMATS, PICTURE_FORMATS, SKELETON_FORMATS, ExportError, file_name,

@@ -11,10 +11,10 @@ import zipfile
 
 import pytest
 
-import eleven
+from core import eleven
 import ops
-from controller import ControllerError, StudioController
-from preferences import Preferences
+from core.controller import ControllerError, StudioController
+from core.preferences import Preferences
 from studio_mcp import instances
 from studio_mcp.dispatch import OwnerThread
 
@@ -268,7 +268,7 @@ def window(tmp_path, monkeypatch, owned):
 def _console(argv):
     import io
 
-    import cli
+    from console import cli
     stdout, stderr = io.StringIO(), io.StringIO()
     console = cli.Console(stdout=stdout, stderr=stderr, output="json")
     try:

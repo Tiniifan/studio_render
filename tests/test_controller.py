@@ -1,4 +1,4 @@
-"""The controller (controller.py), headless: projects, assets, engines, jobs, signals and error codes."""
+"""The controller (core/controller.py), headless: projects, assets, engines, jobs, signals and error codes."""
 import io
 import json
 import os
@@ -8,11 +8,11 @@ import zipfile
 import pytest
 from PIL import Image
 
-import assets
-import eleven
-import model
-from controller import AssetsChange, ControllerError, Jobs, Signal, StudioController, bold, plain
-from preferences import Preferences
+from core import assets
+from core import eleven
+from core import model
+from core.controller import AssetsChange, ControllerError, Jobs, Signal, StudioController, bold, plain
+from core.preferences import Preferences
 
 
 def _png(width=40, height=20, color=(255, 0, 0, 255)):
@@ -543,7 +543,7 @@ def test_package(fixtures, engine, controller):
 
 
 def test_template_project(fixtures, engine, controller):
-    from project import Project
+    from core.project import Project
     path = fixtures.path("project")
     official = (Project.read_json(path).get("template") or {}).get("official")
     info = controller.open_project(path)

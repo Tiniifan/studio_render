@@ -1,4 +1,4 @@
-"""Reference screenshots: scenes rendered without a window by `main.py --screenshot`, compared with tests/references/.
+"""Reference screenshots: scenes rendered without a window by `gui/main.py --screenshot`, compared with tests/references/.
 
 The references derive from game data: they are gitignored and made on each machine with
     python -m pytest tests/test_render.py --update-references
@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-import main
+from gui import main
 from conftest import REFERENCES
 
 SIZE = "400x240"
@@ -21,7 +21,7 @@ MEAN_TOLERANCE = 1.5
 OUTLIER_LEVEL = 48
 OUTLIER_SHARE = 0.005
 
-# name: (fixture keys, arguments of main.py)
+# name: (fixture keys, arguments of gui/main.py)
 SCENES = {
     "model_orbit": (["model"], ["--frame", "0", "--yaw", "35", "--pitch", "15"]),
     "effect_frame_12": (["effect"], ["--frame", "12", "--zoom", "1"]),

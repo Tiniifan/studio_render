@@ -1,4 +1,4 @@
-"""The player and the camera of the controller (player.py), headless, and its renders without a window."""
+"""The player and the camera of the controller (core/player.py), headless, and its renders without a window."""
 import io
 import os
 
@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 from PIL import Image
 
-import model
+from core import model
 from conftest import REFERENCES
-from controller import CANCELLED, ControllerError, StudioController
-from player import FREE, GAME, MonotonicClock, PlayerState, VirtualClock, copy_view, parse_timecode, timecode
-from preferences import Preferences
-from scene import View
+from core.controller import CANCELLED, ControllerError, StudioController
+from core.player import FREE, GAME, MonotonicClock, PlayerState, VirtualClock, copy_view, parse_timecode, timecode
+from core.preferences import Preferences
+from core.scene import View
 
 
 def _png(width=40, height=20, color=(255, 0, 0, 255)):
@@ -318,7 +318,7 @@ SCENES = {
 
 @pytest.mark.parametrize("name", SCENES)
 def test_render_frame_matches_the_references(fixtures, engine, controller, name):
-    """render_frame without antialiasing draws what main.py --screenshot drew for the references of test_render.py."""
+    """render_frame without antialiasing draws what gui/main.py --screenshot drew for the references of test_render.py."""
     keys, frame, camera = SCENES[name]
     reference = os.path.join(REFERENCES, name + ".png")
     if not os.path.isfile(reference):

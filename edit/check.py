@@ -2,7 +2,7 @@
 import contextlib
 import io
 
-import eleven
+from core import eleven
 from edit import formats
 from edit.archive import ANIMATION_EXTENSIONS, ArchiveEdit, file_format, mesh_name
 from edit.common import EditError, hash_name, name_hash
@@ -29,7 +29,7 @@ def _known_program(archive, value):
 
 def _read_model(name, data):
     """(model, [lines the reader printed]) of studio_render's reader on the packed archive."""
-    import model as model_module
+    from core import model as model_module
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
         read = model_module.read(data, name)

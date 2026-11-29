@@ -1,6 +1,6 @@
 # The console: studio_render_cli
 
-Every operation as a shell command (python cli.py ..., studio_render_cli.exe once built): targets, sessions, output, exit codes, examples.
+Every operation as a shell command (python console/cli.py ..., studio_render_cli.exe once built): targets, sessions, output, exit codes, examples.
 
 The console runs the same operations as the MCP server, one command per operation: the tool `layer_update` is the command `layer update` (`-` for `_` in the words, `layer align-to-cut`; the `_` spelling works too). `studio_render_cli help` lists the commands, `help layer update` explains one, `help --json` gives the whole catalog (commands, parameters, options, resources, exit codes).
 
@@ -22,7 +22,7 @@ A command acts on one target; it is never guessed.
 |---|---|
 | `--project FILE.srp` | The project is opened in the console's own process, the command runs, the project is saved when the command changed it. `--dry-run`: never saved; `--save-as OTHER.srp`: saved there. Refused with `PROJECT_OPEN_IN_GUI` / `PROJECT_OPEN_IN_SESSION` when a window / a session has that file open. `--install-project-engine` installs its engine when needed. Each command re-opens the project: slow for many commands, use a session. |
 | `--session NAME` | A **session**: a detached process without a window that keeps its project in memory between commands. `--session last` is the last one started. **The recommended mode for an agent.** |
-| `--attach` | The window started with `main.py --mcp` (or Options > MCP server); `--window NAME\|PID` when several run. The user sees every change. |
+| `--attach` | The window started with `gui/main.py --mcp` (or Options > MCP server); `--window NAME\|PID` when several run. The user sees every change. |
 | none | `NO_TARGET` (it lists what runs), except the *standalone* operations (`docs`, `engine list`, `engine install`, `preferences`, `text fonts`...), which run in the console's process. |
 
 ## Sessions

@@ -3,9 +3,9 @@ from typing import Annotated
 
 from pydantic import Field
 
-from controller import ControllerError, StudioController
+from core.controller import ControllerError, StudioController
 from ops.registry import Pending, operation, resource
-from player import FPS
+from core.player import FPS
 
 PLAY_MARGIN = 10.0      # seconds added to the playing time of player.play's default timeout
 
@@ -104,7 +104,7 @@ def player_toggle(ctl: StudioController) -> dict:
 @operation("player.advance", mutates=True)
 def player_advance(ctl: StudioController, seconds: Annotated[float, Field(ge=0)]) -> dict:
     """Plays seconds of the playback started by player_play (nothing when stopped). Only where the player runs on a
-    virtual clock: a session, the console, main.py --mcp-headless; the window plays in real time (INVALID_ARGUMENT).
+    virtual clock: a session, the console, gui/main.py --mcp-headless; the window plays in real time (INVALID_ARGUMENT).
     Returns player_get.
 
     Args:

@@ -2,7 +2,7 @@
 at the top left), from a start frame for a duration in frames (30 fps)."""
 from typing import Literal
 
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation
 
 Anchor = Literal["center", "top_left", "top", "top_right", "left", "right", "bottom_left", "bottom", "bottom_right"]

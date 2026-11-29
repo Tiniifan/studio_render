@@ -1,7 +1,7 @@
 """Custom objects: models of the top level drawn together as one object (a head, a body, studs), animated by one
 animation."""
-import assets as assets_module
-from controller import ControllerError, StudioController
+from core import assets as assets_module
+from core.controller import ControllerError, StudioController
 from ops.registry import operation
 
 

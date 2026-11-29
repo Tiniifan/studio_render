@@ -18,15 +18,15 @@ import os
 import tempfile
 import zipfile
 
-import assets as assets_module
-import eleven
-import images
-import model as model_module
-import skill_script
-import squirrel
-from assets import Asset, CustomObject
-from scene import Entry, Scene
-from version import VERSION, parse
+from core import assets as assets_module
+from core import eleven
+from core import images
+from core import model as model_module
+from core import skill_script
+from core import squirrel
+from core.assets import Asset, CustomObject
+from core.scene import Entry, Scene
+from core.version import VERSION, parse
 
 EXTENSION = ".srp"
 FORMAT = "studio_render project"

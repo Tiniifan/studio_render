@@ -1,8 +1,8 @@
-"""studio_render_cli: the console of studio_render (python cli.py ..., studio_render_cli.exe once built).
+"""studio_render_cli: the console of studio_render (python console/cli.py ..., studio_render_cli.exe once built).
 
 Every operation of the registry (ops/) is a command: the operation layer.update is "layer update", its parameters are
 options. help --json gives the whole catalog. The built-in commands: help, session, shell, run, mcp, headless.
-headless renders a technique without a window or a target and has its own contract (JSON lines, see headless.py).
+headless renders a technique without a window or a target and has its own contract (JSON lines, see console/headless.py).
 
 Arguments of a command (the same rule for every operation):
 * every parameter is an option --name (with "-" for "_"): --discard-changes, --frame 12;
@@ -20,10 +20,10 @@ Targets: what a command acts on.
   (PROJECT_OPEN_IN_SESSION) when a window (a session) has that file open: use --attach (--session).
 * --session NAME: a session, a detached process without a window that keeps its project in memory ("session start",
   "session list", "session stop"); --session last is the last session started. The recommended mode for an agent.
-* --attach: the window started with main.py --mcp (--window NAME|PID when several run).
+* --attach: the window started with gui/main.py --mcp (--window NAME|PID when several run).
 * no target: refused with NO_TARGET, which lists the running instances, except for the operations that need no
   project (standalone: docs list, docs read...) which run in this process. A target is never guessed: a command must
-  not change a project it was not meant for. (cli.py mcp is the exception, see mcp --help.)
+  not change a project it was not meant for. (console/cli.py mcp is the exception, see mcp --help.)
 
 Output: --json (the default when stdout is not a terminal) prints one JSON object per command on stdout, the content
 of the MCP result: the structured content of a dict (a list or a number as {"result": ...}), {"text": ...} for a text,
@@ -47,11 +47,11 @@ import time
 import types
 import typing
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import app_paths  # noqa: E402
+from core import app_paths  # noqa: E402
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -238,7 +238,7 @@ def _target_options(parser):
     group.add_argument("--session", metavar="NAME", default=argparse.SUPPRESS,
                        help='the session NAME ("last": the last session started)')
     group.add_argument("--attach", action="store_true", default=argparse.SUPPRESS,
-                       help="the window started with main.py --mcp")
+                       help="the window started with gui/main.py --mcp")
     group.add_argument("--window", metavar="NAME|PID", default=argparse.SUPPRESS,
                        help="with --attach, the window when several run")
     group.add_argument("--install-project-engine", dest="install_project_engine", action="store_true",
@@ -376,7 +376,7 @@ def build_parser(registry=None):
     mcp.add_argument("--window", metavar="NAME|PID", default=argparse.SUPPRESS, help="the window when several run")
     mode = mcp.add_mutually_exclusive_group()
     mode.add_argument("--headless", action="store_true", help="always serve in this process, without a window")
-    mode.add_argument("--gui", action="store_true", help="no window runs: start one (main.py --mcp) and proxy to it")
+    mode.add_argument("--gui", action="store_true", help="no window runs: start one (gui/main.py --mcp) and proxy to it")
     mcp.add_argument("--engine", help="engine of the empty project (without a window)")
 
     headless = commands.add_parser("headless", help=BUILTINS["headless"], prog="studio_render_cli headless",
@@ -427,7 +427,7 @@ def operation_arguments(op, ns):
 def catalog(registry=None):
     """help --json: the commands with their operation, parameters and options, the resources, the conventions."""
     import ops
-    from version import VERSION
+    from core.version import VERSION
     registry = registry or ops.REGISTRY
     commands = []
     for op in registry.list():
@@ -450,7 +450,7 @@ def catalog(registry=None):
         "targets": {"--project FILE.srp": "in the console's process: open, run, save when changed (--dry-run, "
                                           "--save-as)",
                     "--session NAME": "a session (session start); --session last: the last session started",
-                    "--attach": "the window started with main.py --mcp (--window NAME|PID when several run)",
+                    "--attach": "the window started with gui/main.py --mcp (--window NAME|PID when several run)",
                     "none": "NO_TARGET, except the standalone commands, which run in the console's process"},
         "exit_codes": {"0": "ok", "2": "usage", "3": "refused or failed (code in the JSON)",
                        "4": "engine not installed", "5": "unsaved changes", "10": "internal error"},
@@ -464,7 +464,7 @@ class LocalTarget:
     without path). The project is saved after a command that changed it (see call)."""
 
     def __init__(self, registry, path=None, install_engine=False, engine=None):
-        from controller import StudioController
+        from core.controller import StudioController
         from studio_mcp.dispatch import OwnerThread
         self.registry = registry
         self.path = os.path.abspath(path) if path else None
@@ -522,7 +522,7 @@ async def remote_client(instance, name="studio_render_cli"):
     import mcp_types
     from mcp import Client
     from mcp.client.streamable_http import streamable_http_client
-    from version import VERSION
+    from core.version import VERSION
     headers = {"Authorization": f"Bearer {instance['token']}"}
     info = mcp_types.Implementation(name=name, version=VERSION)
     async with httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=None)) as http:
@@ -841,10 +841,10 @@ class Console:
         raise CliError("USAGE", f"Unknown command {command}.")
 
     def headless(self, argv):
-        """headless: its own JSON lines on the real stdout (see headless.py)."""
+        """headless: its own JSON lines on the real stdout (see console/headless.py)."""
         if self.nested:
             raise CliError("USAGE", "headless cannot run inside a shell or a script.")
-        import headless
+        from console import headless
         return headless.main(argv)
 
     def emit_result(self, data, ns):
@@ -872,7 +872,7 @@ class Console:
             self.emit(None, "human", "\n".join(lines))
             return EXIT_OK
         if words == ["headless"]:
-            import headless
+            from console import headless
             self.emit(None, "human", headless.build_parser().format_help())
             return EXIT_OK
         if len(words) == 1 and words[0] in BUILTINS:
@@ -976,7 +976,7 @@ class Console:
 # Sessions
 
 def cli_command():
-    """The command that runs this console: studio_render_cli.exe once built, python cli.py otherwise."""
+    """The command that runs this console: studio_render_cli.exe once built, python console/cli.py otherwise."""
     return app_paths.cli_command()
 
 
@@ -1314,7 +1314,7 @@ async def proxy(instance):
 
 
 def start_window(timeout=START_TIMEOUT):
-    """Starts a window serving MCP (main.py --mcp) and returns its instance once it serves."""
+    """Starts a window serving MCP (gui/main.py --mcp) and returns its instance once it serves."""
     from studio_mcp.instances import WINDOW, instances_folder
     os.makedirs(instances_folder(), exist_ok=True)
     log_path = os.path.join(instances_folder(), "window-start.log")
@@ -1323,7 +1323,7 @@ def start_window(timeout=START_TIMEOUT):
 
 
 def mcp_command(ns):
-    """cli.py mcp: stdout is the protocol, so errors go to stderr as text."""
+    """console/cli.py mcp: stdout is the protocol, so errors go to stderr as text."""
     from studio_mcp.instances import WINDOW, list_instances
     instance = None
     try:
@@ -1364,7 +1364,7 @@ def main(argv=None, registry=None):
     rest = headless_argv(argv)
     if rest is not None:
         # Its own contract (JSON lines, no target), without loading the registry
-        import headless
+        from console import headless
         return headless.main(rest)
     console = Console(registry)
     try:

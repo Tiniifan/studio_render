@@ -19,7 +19,7 @@
 # else class; shortcuts by key;
 # gestures as Class.eventHandler; dialogs by class.
 
-# StudioController (controller.py): every public method
+# StudioController (core/controller.py): every public method
 
 [controller]
 # Queries
@@ -67,7 +67,7 @@ export_asset_native = "asset.export_native"
 asset_formats = "asset.formats"
 export_asset = "asset.export"
 asset_thumbnail = "asset.thumbnail"
-apply_command_line = { exclude = "startup", why = "the --object / --animate options of main.py; custom.create and animation.set do the same" }
+apply_command_line = { exclude = "startup", why = "the --object / --animate options of gui/main.py; custom.create and animation.set do the same" }
 modified_assets = { ops = ["asset.export_many", "project.export_package"], note = "only_modified / the package export" }
 asset_export_many = "asset.export_many"
 project_export_package = "project.export_package"
@@ -119,7 +119,7 @@ texture_add = "texture.add"
 material_duplicate = "material.duplicate"
 material_assign = "material.assign"
 
-# Render introspection (render_info.py)
+# Render introspection (core/render_info.py)
 render_engine_resources = "render.engine_resources"
 render_default_get = "render.default_get"
 render_combiner_get = "render.combiner_get"
@@ -156,7 +156,7 @@ job_status = "job.status"
 job_wait = { ops = ["job.wait"], note = "the runner follows the job (progress) instead of blocking the owner thread" }
 job_cancel = "job.cancel"
 
-# PlayerState (player.py, controller.player): every public method
+# PlayerState (core/player.py, controller.player): every public method
 
 [player]
 refresh = { exclude = "internal", why = "follows the assets and layers signals (frame count, cuts)" }
@@ -179,7 +179,7 @@ tick = { exclude = "window-only", why = "the window's playback timer; player.adv
 set_speed = "player.set_speed"
 set_loop = "player.set_loop"
 
-# CameraState (player.py, controller.camera): every public method
+# CameraState (core/player.py, controller.camera): every public method
 
 [camera]
 game_pose = { ops = ["camera.get"], note = "the pose of the game camera at the current frame" }
@@ -311,7 +311,7 @@ list_game_cameras = "camera.list_game"
 "Ctrl+G" = "custom.create"
 "Ctrl+A" = { exclude = "window-only", why = "selects every asset card" }
 
-# Mouse, keyboard and drag-and-drop handlers of the widgets (viewer.py, asset_windows.py, text_dialog.py)
+# Mouse, keyboard and drag-and-drop handlers of the widgets (gui/viewer.py, gui/asset_windows.py, gui/text_dialog.py)
 
 [gestures]
 "GLView.mousePressEvent" = { ops = ["camera.set_mode"], note = "the first gesture in game mode goes free (keep_view)" }
@@ -356,7 +356,7 @@ list_game_cameras = "camera.list_game"
 "ValueSlider.mousePressEvent" = { exclude = "window-only", why = "picks the color of the text dialog (text.add / text.update color)" }
 "ValueSlider.mouseMoveEvent" = { exclude = "window-only", why = "picks the color of the text dialog (text.add / text.update color)" }
 
-# Dialogs and secondary windows (QDialog classes of viewer.py, asset_windows.py, text_dialog.py)
+# Dialogs and secondary windows (QDialog classes of gui/viewer.py, gui/asset_windows.py, gui/text_dialog.py)
 
 [dialogs]
 FirstEngineDialog = { ops = ["engine.set_default"], note = "first start: the default engine, installed" }

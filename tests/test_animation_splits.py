@@ -13,8 +13,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from model import Model
-from project import Project
+from core.model import Model
+from core.project import Project
 
 
 def _split(name, start, end):

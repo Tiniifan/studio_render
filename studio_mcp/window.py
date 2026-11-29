@@ -1,14 +1,14 @@
 """The MCP server of the window, without Qt: started and stopped while the window runs (Options > MCP server, --mcp),
 the clients connected, the toasts of what the agents change, and the configuration a client needs to connect.
 
-The window (viewer.py) owns one WindowServer and shows what it says; the tests drive it with an OwnerThread.
+The window (gui/viewer.py) owns one WindowServer and shows what it says; the tests drive it with an OwnerThread.
 """
 import json
 import os
 import secrets
 import sys
 
-import app_paths
+from core import app_paths
 from studio_mcp.server import DEFAULT_PORT, NAME, Activity, HttpServer, build_server
 
 CLIENTS = {"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "cursor": "Cursor"}
@@ -94,7 +94,7 @@ class WindowServer:
 
 
 def stdio_command():
-    """(command, args) of the server on stdio: studio_render_cli.exe mcp once built, python cli.py mcp otherwise. It
+    """(command, args) of the server on stdio: studio_render_cli.exe mcp once built, python console/cli.py mcp otherwise. It
     talks to the window when one serves MCP, and runs without a window otherwise."""
     command = app_paths.cli_command()
     return command[0], command[1:] + ["mcp"]

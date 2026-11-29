@@ -8,8 +8,8 @@ import json
 import numpy as np
 from PIL import Image
 
-import eleven
-import waza_font
+from core import eleven
+from core import waza_font
 
 SCREEN = (400, 240)
 THUMBNAIL_SIZE = (250, 150)

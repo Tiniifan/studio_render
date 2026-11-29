@@ -5,7 +5,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation
 
 ENGINE_HELP = "engine id (IE4, IE5, YW2...); the project's engine when omitted. A composite engine (IE4+IE5) " \

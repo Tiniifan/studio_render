@@ -16,7 +16,7 @@ Differences with StudioRender inside Blender, because OpenGL can do what gpu.sta
 import numpy as np
 import moderngl
 
-import animation, eleven
+from core import animation, eleven
 
 MAX_TEXTURES = 4
 BUCKETS = 64

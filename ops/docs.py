@@ -4,9 +4,9 @@ the docstrings of the editing library: they never go stale). Only documents ship
 import os
 import re
 
-import app_paths
+from core import app_paths
 
-from controller import ControllerError, StudioController
+from core.controller import ControllerError, StudioController
 from ops.registry import REGISTRY, operation, resource, type_name
 
 FOLDER = app_paths.data_path("studio_mcp", "docs")

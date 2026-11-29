@@ -11,11 +11,11 @@ import pytest
 from PIL import Image
 
 import edit
-import eleven
-import model as model_module
+from core import eleven
+from core import model as model_module
 from conftest import require_engine
-from controller import ControllerError, StudioController
-from preferences import Preferences
+from core.controller import ControllerError, StudioController
+from core.preferences import Preferences
 
 
 @pytest.fixture(scope="module", autouse=True)

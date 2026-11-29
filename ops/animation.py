@@ -1,5 +1,5 @@
 """Animations bound to the objects they drive (custom objects, archives with an armature)."""
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation
 
 

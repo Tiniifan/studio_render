@@ -3,7 +3,7 @@ import struct
 
 import moderngl
 
-import images
+from core import images
 
 VERTEX = """
 #version 330

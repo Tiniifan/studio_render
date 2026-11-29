@@ -10,28 +10,28 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtSvg import QSvgRenderer
 
-import asset_windows
-import assets as assets_module
-import eleven
+from gui import asset_windows
+from core import assets as assets_module
+from core import eleven
 import export as export_module
-import images
-import model as model_module
-import offscreen as offscreen_module
-import project as project_module
-import text_dialog
-from controller import ControllerError, StudioController
-from overlays import OverlayRenderer
-from player import FPS, FREE, GAME, SPEEDS, MonotonicClock, timecode, two
-from preferences import COMPRESSIONS, PORTS, Preferences, SCREENSHOT_CLIPBOARD, SCREENSHOT_FILE
-from renderer import Renderer
+from core import images
+from core import model as model_module
+from core import offscreen as offscreen_module
+from core import project as project_module
+from gui import text_dialog
+from core.controller import ControllerError, StudioController
+from core.overlays import OverlayRenderer
+from core.player import FPS, FREE, GAME, SPEEDS, MonotonicClock, timecode, two
+from core.preferences import COMPRESSIONS, PORTS, Preferences, SCREENSHOT_CLIPBOARD, SCREENSHOT_FILE
+from core.renderer import Renderer
 from studio_mcp.qt import QtDispatcher
 from studio_mcp.window import CLIENTS, HTTP, STDIO, ActionDigest, WindowServer, client_config_text
-from version import VERSION
+from core.version import VERSION
 
 APP = "studio_render"
 SCREEN_RATIO = 5 / 3
 ASSET_MIME = "application/x-studio-render-asset"
-ICON_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
+ICON_FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icons")
 
 BG = "#1c1c1c"
 PANEL = "#202020"

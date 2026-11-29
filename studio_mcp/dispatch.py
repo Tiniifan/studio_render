@@ -1,6 +1,6 @@
 """The owner thread of a controller without a window.
 
-The controller is used from one thread (controller.py). Without Qt, OwnerThread is that thread: submit(fn, *args)
+The controller is used from one thread (core/controller.py). Without Qt, OwnerThread is that thread: submit(fn, *args)
 queues a call to it and returns a concurrent.futures.Future, and the OwnerThread itself is the controller's
 call_on_owner (the owner part of a background job). Calls run one at a time, in order.
 

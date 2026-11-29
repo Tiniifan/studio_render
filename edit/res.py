@@ -11,7 +11,7 @@ import contextlib
 import io
 import struct
 
-import eleven
+from core import eleven
 from edit.common import EditError, compression, hash_name, name_hash
 
 # V1 (XRES): the header slot (offset, count) of each table the readers and the writer know

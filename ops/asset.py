@@ -3,7 +3,7 @@ import base64
 import binascii
 from typing import Literal
 
-from controller import ControllerError, StudioController
+from core.controller import ControllerError, StudioController
 from ops.registry import Image, operation, resource
 
 AssetKind = Literal["model", "skeleton", "animation", "camera", "light", "image", "other", "squirrel", "package",

@@ -1,5 +1,5 @@
 """Template projects (the official .srp such as HissatsuScene): their swap switch and the roles of their script."""
-from controller import StudioController
+from core.controller import StudioController
 from ops.registry import operation
 
 

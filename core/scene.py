@@ -10,8 +10,8 @@ import zlib
 
 import numpy as np
 
-import animation, eleven
-import model as model_module
+from core import animation, eleven
+from core import model as model_module
 
 
 # Far plane of the game cameras (.cmr2 / .cmr holds none), in units of the game. Inazuma Eleven GO: 6000, the far
@@ -353,7 +353,7 @@ class Scene:
             return None
         key = tuple((id(e), e.engine_id) for e in group)
         if key not in self._skins:
-            from renderer import MaterialBinding
+            from core.renderer import MaterialBinding
             colors = []
             for each in group:
                 for mesh in each.model.meshes:

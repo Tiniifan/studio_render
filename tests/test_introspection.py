@@ -1,4 +1,4 @@
-"""StudioRender introspection (render_info.py, the controller's render_* methods): the engine data, the resources of
+"""StudioRender introspection (core/render_info.py, the controller's render_* methods): the engine data, the resources of
 an archive's render library and what the renderer decides for a mesh. The sources material_inspect returns are
 compiled again here in a moderngl context of its own. The render library paths run on a fixture archive with a
 combiner, a LUT and a vertex shader binary added by studio_eleven's own writers."""
@@ -8,13 +8,13 @@ import moderngl
 import pytest
 
 import edit
-import eleven
-import model as model_module
-import render_info
-import renderer
+from core import eleven
+from core import model as model_module
+from core import render_info
+from core import renderer
 from conftest import require_engine
-from controller import ControllerError, StudioController
-from preferences import Preferences
+from core.controller import ControllerError, StudioController
+from core.preferences import Preferences
 
 
 @pytest.fixture(scope="module", autouse=True)

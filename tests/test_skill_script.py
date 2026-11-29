@@ -1,9 +1,9 @@
-"""What the script of a technique shows cut by cut (skill_script.py), with _success true and false. The game's scripts
+"""What the script of a technique shows cut by cut (core/skill_script.py), with _success true and false. The game's scripts
 have up to 3 attackers and 3 defenders, the previews made for studio_render (BleuRusse's HissatsuScene4) up to 4 of each."""
 import zlib
 
-from project import Project, Template
-from skill_script import SkillScript, parse_role, resolve
+from core.project import Project, Template
+from core.skill_script import SkillScript, parse_role, resolve
 
 SOURCE = """
 function SkillFunc( _success )

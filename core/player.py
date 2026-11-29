@@ -15,8 +15,8 @@ import time
 
 import numpy as np
 
-from controller import ControllerError, number
-from scene import View
+from core.controller import ControllerError, number
+from core.scene import View
 
 FPS = 30
 SPEEDS = (0.25, 0.5, 1.0, 1.5, 2.0)
